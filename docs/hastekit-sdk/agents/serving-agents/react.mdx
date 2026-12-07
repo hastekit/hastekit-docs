@@ -56,7 +56,10 @@ This renders text only. Add rendering for tool calls, tool results, reasoning, a
 | `stop`, `isStopping` | Server stop requests |
 | `isCompacting` | Context summarization indicator |
 | `clientTools` | Browser-executed tools |
-| `mcpServers`, `setMCPServerEnabled` | MCP server selection |
+| `skills`, `setSkillEnabled` | The agent's skills; turn optional ones off for later runs |
+| `mcpServers`, `setMCPServerEnabled` | MCP server selection; `mcpConnectUrl(name)` starts OAuth |
+
+Skills come from `GET /agents/{agent}/skills` and MCP servers from `GET /mcp`; both are read-only here. An entry with `alwaysOn` set cannot be turned off, and `setSkillEnabled` refuses to. The app decides which servers exist: for an OAuth server, open `mcpConnectUrl(name)` in a new tab, and `connected` reports whether the user has signed in.
 
 Use one `ChatProvider` with `useChatContext` to share state across a sidebar, transcript, and composer. Separate `useChat` calls create separate controllers. Unmounting or changing threads disconnects observation without stopping server work.
 

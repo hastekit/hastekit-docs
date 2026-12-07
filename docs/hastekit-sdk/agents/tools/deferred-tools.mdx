@@ -7,7 +7,7 @@ Deferred tools are available to the agent but their complete schemas are withhel
 
 ## Mark a tool as deferred
 
-Add `hastekit.WithDeferred(true)` to a function tool's constructor. For MCP, pass `mcpclient.WithDeferredTools("search_issues", "list_projects")`; use the original server names, even when the connector has a prefix.
+Add `hastekit.WithDeferred(true)` to a function tool's constructor. For MCP, set `DeferredTools: &mcpclient.ToolFilter{Include: []string{"search_issues", "list_projects"}}` on the server's `ServerConfig` (an empty filter defers every tool); use the original server names, even when the server has a prefix.
 
 Enable `prompts.ResolveDeferredTools`, or the standard resolver chain, on the system prompt. The agent adds its tool-search mechanism when deferred tools are present; the resolver explains that mechanism to the model.
 

@@ -1,11 +1,11 @@
 ---
 title: "Skills"
-description: "Give agents reusable instructions from developer-owned sources and a user's stored library."
+description: "Give agents reusable instructions they read on demand, from a folder, an embedded filesystem, or your own storage."
 ---
 
-A skill is a `SKILL.md` instruction file with optional supporting resources. The prompt lists enabled skill descriptions; the model calls `read_skill` when it needs the full instructions. Reading a script returns its text—it does not execute it.
+A skill is a folder holding a `SKILL.md` and any files its instructions point to. The prompt lists each enabled skill's name and description; the model calls `read_skill` when it needs the instructions or one of the skill's files. Reading a script returns its text; it does not run it.
 
-Configure `AgentConfig.SkillClient` with `pkg/agents/skills`. Each agent can have its own global sources while sharing a namespace-scoped user library.
+Two interfaces split the work. A `skills.Store` holds skills: it lists them and reads one file at a time. An `agents.SkillClient` is what the agent takes: `skills.NewClient(store)` builds one over any store and hands the run its `read_skill` tool.
 
 ## Write a skill
 
@@ -18,22 +18,22 @@ description: Review a release for missing tests and compatibility changes.
 ---
 
 Check the changed public APIs, read the relevant tests, and report actionable issues.
-Use refs/checklist.md for the release checklist.
+Use references/checklist.md for the release checklist.
 ```
 
-Put supporting files beneath the skill folder. Names and descriptions come from frontmatter; uploaded content cannot set its own availability policy.
+The frontmatter needs a `name`, equal to the folder's name, and a `description`; other fields are ignored. Put supporting files beneath the skill's folder. Nothing lists a skill's files for the model, so `SKILL.md` should name the ones worth reading.
 
-## Attach developer-owned skills
+## Attach a folder of skills
 
-With `model` configured, import `pkg/agents/skills` and `pkg/agents/prompts`:
+With `model` configured, import `pkg/agents/prompts`:
 
 ```go
-source, err := skills.NewDirSource("./skills")
+store, err := hastekit.NewDirSkillStore("./skills")
 if err != nil { return err }
 agent, err := hastekit.NewAgent(&hastekit.AgentConfig{
     Name: "reviewer",
     LLM: model,
-    SkillClient: skills.NewClient(nil).WithGlobalSkills(source),
+    SkillClient: hastekit.NewSkillClient(store),
     Instruction: hastekit.NewPrompt("Review releases using the relevant skills.",
         prompts.WithResolver(prompts.DefaultResolvers()...)),
 })
@@ -41,26 +41,24 @@ if err != nil { return err }
 _ = agent
 ```
 
-| Source | Content |
-|---|---|
-| `NewDirSource(directory)` | Ordinary skill folders, discovered on each listing |
-| `NewFSSource(fsys)` | An `embed.FS` or another `fs.FS` |
-| `NewBundleSource(bundles...)` | Inline bundles validated and copied at construction |
-| `NewStoreSource(store, namespace)` | An application-managed namespace in a skill store |
+The root helpers are aliases for `pkg/agents/skills`:
 
-`WithGlobalSkills` returns a copy of the client sharing its user store. Globals are always enabled, cannot be disabled by the user, and take precedence over a user skill with the same name. Duplicate names across global sources are a configuration error.
+| Root helper | Package function | Serves |
+|---|---|---|
+| `hastekit.NewDirSkillStore(dir)` | `skills.NewDirStore` | One folder, one subfolder per skill |
+| `hastekit.NewSkillStore(fsys)` | `skills.NewFSStore` | Any `fs.FS` laid out the same way, such as an `embed.FS` |
+| `hastekit.NewSkillClient(store)` | `skills.NewClient` | The agent's `SkillClient` over any store |
+| `hastekit.WithSkillMountPath(path)` | `skills.WithMountPath` | Where the agent's sandbox has the same folder |
 
-## Add a user library
+For an `embed.FS`, pass the skills folder itself: `fs.Sub(embedded, "skills")`.
 
-```go
-store, err := skills.NewFileStore("./data/skills")
-if err != nil { return err }
-client := skills.NewClient(store).WithGlobalSkills(source)
-```
+A folder store is a static catalog: every namespace sees the same skills. It reads the folder on every listing, so skills added or removed on disk appear on the next run without rebuilding the agent. Folders whose names start with `.` and plain files at the top level are skipped; any other folder that is not a valid skill fails the listing. Reads cannot leave the folder, symlinks included.
 
-Set `SkillClient: client` on the agent. Its globals are combined with the skills stored under `Input.Namespace`. The store is shared across agents; the agent name does not create a separate library. An empty namespace passed directly to the client lists globals only.
+Include `ResolveSkills` in the prompt resolvers (it is part of `DefaultResolvers`) to advertise the catalog.
 
-User skills are enabled by default. Disable selected names for one execution with `agents.SkillSelection`:
+## Turn skills off for a run
+
+Every skill is on unless the run disables it with `agents.SkillSelection`:
 
 ```go
 result, err := agent.Run(ctx, &hastekit.Input{
@@ -73,23 +71,47 @@ if err != nil { return err }
 _ = result
 ```
 
-There is no `Enable` list. Unknown disabled names are ignored, and global skills remain enabled. Send the selection on each new turn and approval resume; handoffs and background continuations inherit the originating run's selection. Disabling a skill does not remove instructions already read into history.
+There is no `Enable` list. Unknown names are ignored, so handoffs between agents with different catalogs work. A store can mark a skill `AlwaysOn`; naming it in `Disable` has no effect. Send the selection on each new turn and approval resume; handoffs and background continuations inherit the originating run's selection. Disabling a skill does not remove instructions already read into history.
 
-## Read and extend the catalog
+AG-UI clients send the same selection as `forwardedProps.skills: {"disable": [...]}`. `GET /api/agui/agents/{agent}/skills` lists the agent's skills for a picker, and the embedded UI's composer **+ → Skills** menu lets the user turn the optional ones off, remembering choices per browser.
 
-Use `agent.ListSkills(ctx, namespace, runContext, selection)` for a picker with `Global` and `Enabled` flags. The agent refreshes its catalog when entering a run, fixes the enabled names and resource allowlist for that execution, and resolves content when it is read. A listing error fails the run. Use versioned custom storage if reads must remain pinned to one content version.
+## Reading skills
 
-The `read_skill` tool accepts the exact skill `name` and an optional `file`. An omitted file returns instructions without frontmatter; `file: "SKILL.md"` returns the original file. Other reads are limited to the listed resources.
+The agent lists skills once when entering its loop; the enabled names stay fixed for that run, while content is read on demand. A failed listing fails the run.
 
-Implement `skills.Source` for a custom global source (`List`, `Read`), or implement the consumer-owned `agents.SkillClient`:
+`read_skill` takes the exact skill `name` and an optional `file`. An omitted file returns the instructions without frontmatter; `file: "SKILL.md"` returns the original document. Any other file of an enabled skill is read as stored, by its path.
+
+Use `agent.ListSkills(ctx, namespace, runContext, selection)` to build a picker: each entry carries the skill, its `AlwaysOn` flag, and whether the selection leaves it `Enabled`.
+
+## Skills in a sandbox
+
+The SDK never copies skills into a sandbox. When the agent's sandbox has the same folder, baked into its image or mounted, tell the store where it is:
 
 ```go
-type SkillClient interface {
-    ListSkills(context.Context, string, map[string]any) ([]agents.Skill, error)
-    ReadSkill(context.Context, string, map[string]any, string, string) (string, error)
+store, err := hastekit.NewDirSkillStore("./skills", hastekit.WithSkillMountPath("/skills"))
+// release-review is listed at /skills/release-review/SKILL.md
+```
+
+The prompt shows that path as the skill's location, so the agent can open skills with its own tools, such as bash, as well as with `read_skill`. The mount path must be absolute.
+
+## Your own storage
+
+A host that keeps skills per namespace, takes uploads, or stores skills anywhere but a folder implements `skills.Store` over its own storage:
+
+```go
+type Store interface {
+    ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error)
+    ReadSkill(ctx context.Context, namespace string, runContext map[string]any, name, file string) (string, error)
 }
 ```
 
-Arguments after context are namespace, run context, then skill name and file for reads. Namespace is authoritative; `RunContext["Namespace"]` has no special meaning. Clients must support concurrent calls. Temporal and Restate perform listing and reading inside activities or durable steps.
+- `ListSkills` returns the namespace's catalog with unique names. Set `AlwaysOn` on skills runs may not turn off, and `FileLocation` where the agent's sandbox has a skill.
+- `ReadSkill` reads one file of a listed skill. An empty `file` means the instructions: `skills.Instructions` strips the frontmatter, and `skills.ParseMetadata` reads a `SKILL.md`'s name and description. Return `skills.ErrNotFound` and `skills.ErrFileNotFound` for missing skills and files.
 
-See [Skill storage and management](/hastekit-sdk/agents/skill-library) for uploads, S3, management routes, and caching.
+Pass the store to `skills.NewClient`. The SDK has no skill upload API, and the embedded UI never uploads, edits, or deletes skills: the host serves its own routes for users to manage theirs.
+
+`Input.Namespace` is passed explicitly to listing and reading. A run-context key named `Namespace` has no special meaning. Stores must support concurrent calls.
+
+## Durable runtimes
+
+Temporal and Restate wrap the agent's skill client, as they wrap its MCP client: listings run as activities or journaled steps, and each `read_skill` call runs inside one. A host's own store runs under either runtime unchanged, and the catalog can change without re-registering workers.

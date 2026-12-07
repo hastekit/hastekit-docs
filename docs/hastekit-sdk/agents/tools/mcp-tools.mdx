@@ -1,22 +1,22 @@
 ---
 title: "MCP tools"
-description: "Discover and execute MCP tools from developer configuration and user-owned server definitions."
+description: "Give agents the tools of MCP servers defined in code, in a config file, or in your own storage."
 ---
 
-`AgentConfig.MCPClient` accepts a client that discovers tools, reports connector status, and executes calls. Use `pkg/agents/mcpclient.NewClient` with one or more configuration stores. The root `hastekit.NewMCPClient` is an alias for this store-based constructor.
+`AgentConfig.MCPClient` takes a client that discovers tools, reports each server's status, and executes calls. Build one with `mcpclient.NewClient(store)`, where the store lists the servers. The root helpers `hastekit.NewMCPClient`, `hastekit.NewMCPInlineStore`, and `hastekit.NewMCPFileStore` are aliases for the `pkg/agents/mcpclient` functions.
 
 ## Configure a server
 
 Import `pkg/agents/mcpclient` and `pkg/agents/prompts`. With `model` configured:
 
 ```go
-store := mcpclient.NewMemoryStore().WithMCPServerConfig([]mcpclient.ServerConfig{{
+client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
     Name: "docs",
     Endpoint: "https://example.com/mcp",
     Transport: mcpclient.TransportStreamableHTTP,
     ToolPrefix: "docs__",
-}})
-client := mcpclient.NewClient(store)
+    AlwaysOn: true, // no run can turn it off
+}))
 agent, err := hastekit.NewAgent(&hastekit.AgentConfig{
     Name: "assistant", LLM: model,
     MCPClient: client,
@@ -27,25 +27,72 @@ if err != nil { return err }
 _ = agent
 ```
 
-Replace the endpoint with your MCP server. Definitions with an empty `Namespace` are global, developer-owned, and always enabled. Namespace-owned definitions are enabled unless the run disables them. A global definition wins over a user definition with the same name.
+Replace the endpoint with your MCP server. A client reads its servers from one store:
 
-Use `mcpclient.NewFileStore(path)` for persisted definitions or implement `MCPServerConfigStore.ListServerConfigs(ctx, namespace, runContext)`. `NewClient(storeA, storeB)` combines sources. `WithMCPServerConfig` returns a new view, copies inline configuration, and shares backing persistence.
-
-## Transports and tool filters
-
-| Configuration | Purpose |
+| Store | Servers |
 |---|---|
-| `TransportStreamableHTTP` | Remote Streamable HTTP MCP server |
-| `TransportSSE` | Remote SSE transport |
-| `TransportStdio`, `Command`, `Env` | Developer-configured local process |
+| `mcpclient.NewInlineStore(configs...)` | Written in code. Definitions are validated and copied; an invalid or duplicate one fails every listing. |
+| `mcpclient.NewFileStore(path)` | One JSON file, `{"servers": [...]}`, re-read on every listing so an edit applies from the next run. Unknown fields are errors. |
+| Your own `mcpclient.Store` | Anything else, such as servers each user adds, kept in a database. See [Your own store](#your-own-store). |
+
+A config file uses the JSON names of `ServerConfig`:
+
+```json
+{
+  "servers": [
+    {"name": "docs", "endpoint": "https://docs.example/mcp", "transport": "streamable-http", "alwaysOn": true}
+  ]
+}
+```
+
+Definitions can hold secrets, such as headers and OAuth client secrets, so keep the file readable by its owner alone. `NewClient(nil)` has no servers.
+
+Servers are taken in the store's order: on a tool-name clash, the earlier server keeps the name and the later one reports an error. Configure a `ToolPrefix` when servers expose the same tool names.
+
+## Server settings
+
+| Field | Purpose |
+|---|---|
+| `Transport` | `TransportStreamableHTTP`, `TransportSSE`, or `TransportStdio` |
+| `Command`, `Env` | The process a stdio server runs |
 | `ToolPrefix` | Prefix exposed tool names to avoid collisions |
 | `ToolFilter` | Include/exclude original server tool names |
-| `DeferredTools` | Select schemas exposed through deferred discovery |
-| `ApprovalRequiredTools` | Require approval for selected original tool names |
-| `Headers`, `Meta` | Connection headers and tool-call metadata |
-| `DisableStandaloneSSE` | Compatibility option for servers without a standalone GET stream |
+| `DeferredTools` | A filter selecting the tools exposed through [deferred discovery](/hastekit-sdk/agents/tools/deferred-tools) |
+| `ApprovalRequiredTools` | Original tool names that need [approval](/hastekit-sdk/agents/tools/human-in-the-loop) |
+| `AlwaysOn` | No run can disable the server or narrow its tools |
+| `Headers`, `Meta` | Connection headers and per-call metadata |
+| `CacheTTLSeconds`, `DefaultCacheScope` | Discovery caching |
+| `DisableStandaloneSSE` | For servers without a standalone GET stream |
+| `Authorization` | OAuth application settings; see [MCP connectors and OAuth](/hastekit-sdk/agents/tools/mcp-management) |
 
-Filters use `mcpclient.ToolFilter{Include: ..., Exclude: ...}`. Empty `Include` selects all; `Exclude` wins. Configure a prefix when different servers expose the same tool name.
+Filters use `mcpclient.ToolFilter{Include: ..., Exclude: ...}`. An empty `Include` selects all tools and `Exclude` wins. Filters, approval lists, and deferral use original tool names, before any prefix.
+
+`Meta` supports nested `{{key}}` string templates resolved from the call's run context immediately before execution, such as `{"thread_id": "{{thread_id}}"}`. Use it for values that change per run rather than headers: metadata does not affect connection or schema cache keys. The server reads it from `req.Params.Meta`.
+
+A stdio server starts its process on demand:
+
+```go
+client := mcpclient.NewClient(mcpclient.NewInlineStore(mcpclient.ServerConfig{
+    Name: "filesystem", Transport: mcpclient.TransportStdio,
+    Command: []string{"npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
+    ToolPrefix: "fs__",
+}))
+```
+
+The child process inherits the host environment plus `Env`.
+
+## Give an agent part of a catalog
+
+`client.Only` returns a client with only the named servers, each narrowed to the tools it names:
+
+```go
+picked := client.Only(map[string]mcpclient.ToolFilter{
+    "docs":   {},                                                // all its tools
+    "github": {Include: []string{"get_issue", "search_issues"}}, // only these
+})
+```
+
+Servers the map does not name are dropped, including ones added to the store later. A filter narrows the server's own `ToolFilter` and cannot restore a tool it excludes. The narrowing also applies to calls, so a server or tool left out is neither listed nor callable. The narrowed client shares the client's connections and caches.
 
 ## Select tools for one run
 
@@ -60,29 +107,43 @@ selection := agents.MCPSelection{
 }
 ```
 
-Selections use original, unprefixed tool names and only narrow the configured filter. Global servers cannot be disabled. Unknown names are ignored across handoffs. AG-UI accepts the same object at `forwardedProps.mcp`; send it again on new turns and approval resumes.
+Every server is on unless its name is in `Disable`, including servers added later. Tool selections use original names and only narrow the configured filter. A server marked `AlwaysOn` ignores both `Disable` and `Tools`; narrow it with `ToolFilter` or `client.Only` instead. Unknown names are ignored across handoffs. AG-UI accepts the same object at `forwardedProps.mcp`; send it again on new turns and approval resumes.
 
 ## Discovery and execution
 
-A run lists the current catalog. Individual connection and authentication failures become connector statuses, allowing other servers to work. Disabled servers contribute no tools or statuses. Store errors, invalid global definitions, and collisions between global tool names fail discovery; invalid user definitions fail their own connector. `ResolveConnectors`, included in the default prompt resolvers, tells the model about availability.
+A run lists the current catalog. A connection or authentication failure becomes a connector status, so the other servers keep working. A definition that is invalid or listed twice, or a server exposing a tool name an earlier server took, fails only its own connector. A store error fails the listing. Disabled servers contribute no tools or statuses and are not connected. `ResolveConnectors`, included in the default prompt resolvers, tells the model which servers are unavailable.
 
-Calls resolve the current configuration and credentials again. Editing a definition can therefore affect a tool listed earlier. Temporal and Restate carry descriptors and statuses through their histories; workers resolve connection secrets inside the activity or step.
-
-Global definitions may template headers and metadata from run context. User-owned definitions must be literal, use public HTTP endpoints, and cannot launch processes or request the shared credential provider. Application authentication determines which namespace may manage them.
+Calls resolve the current configuration and credentials again, so editing a definition affects later calls, including tools listed before the edit. Temporal and Restate wrap the agent's MCP client: workflow history carries only tool descriptors and statuses, and connection secrets are resolved inside the activity or step.
 
 ## Credentials and schema caching
 
-Add a shared credential provider and cache to the client:
+Pass client options to `NewClient`:
 
 ```go
-client := mcpclient.NewClient(store).
-    WithCredentials(credentialProvider).
-    WithSchemaCache(cache.NewMemoryCache())
+client := mcpclient.NewClient(store,
+    mcpclient.WithCredentials(credentialProvider),
+    mcpclient.WithSchemaCache(cache.NewMemoryCache()),
+)
 ```
 
-`cache` is `pkg/cache`. For custom credentials on global definitions, set `UseCredentials: true`; public servers do not use the provider. OAuth application settings belong in `ServerConfig.Authorization`. See [MCP configuration and OAuth](/hastekit-sdk/agents/tools/mcp-management) for persisted credentials and browser connection flows.
+`cache` is `pkg/cache`. A server uses the client's credential provider when it sets `Authorization` (OAuth) or `UseCredentials: true` (a custom provider); other servers are public, or authenticate with literal `Headers`. A server defined in code can also carry a `CredentialsProvider` of its own. See [MCP connectors and OAuth](/hastekit-sdk/agents/tools/mcp-management).
 
-Set `CacheTTLSeconds` and `DefaultCacheScope` per server. Explicit server cache scope wins; unspecified scope defaults to private. Use public scope only when every user sees the same schemas. Filters apply after cache lookup. Cache `Get`, `Set`, and `Delete` use the same byte-oriented signatures as the skill cache; the interfaces remain separate.
+Set `CacheTTLSeconds` and `DefaultCacheScope` per server. An explicit server cache scope wins; an unspecified scope defaults to private. Use public scope only when every user sees the same tools. Filters apply after the cache lookup.
+
+## Your own store
+
+```go
+type Store interface {
+    ListServerConfigs(ctx context.Context, namespace string, runContext map[string]any) ([]mcpclient.ServerConfig, error)
+}
+```
+
+The SDK's stores serve the same servers to every namespace. A host's own store receives the namespace and run context, so it can add servers for one namespace, such as those a user connected. Such a server sets `Namespace` to that namespace and is held to user rules:
+
+- It cannot use templates, stdio commands, environment variables, `UseCredentials`, or `CredentialsProvider`.
+- Its endpoint and OAuth token URL must resolve to public addresses. DNS answers are checked when connecting, and the connection dials the vetted IP directly, bypassing environment proxies. Requests and redirects must stay on the configured origin.
+
+A store that returns another namespace's server fails the listing. The SDK serves no routes that write servers: a host that lets users add servers serves its own, checks each definition with `mcpclient.ValidateServerConfig` first, and decides which of two same-named servers to list. Its delete route should call the OAuth provider's `Disconnect` first, to forget the user's grant.
 
 ## Approvals and progress
 

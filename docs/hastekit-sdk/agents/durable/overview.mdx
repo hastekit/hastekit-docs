@@ -13,9 +13,11 @@ Durable execution records orchestration and completed step results so work can c
 
 Construct the runtime, supply it with `hastekit.WithRuntime(runtime)`, register every participating agent, then start `runtime.Serve`. Continue calling `agent.Run` or `agent.Execute` from your application.
 
+Agents [built from config](/hastekit-sdk/agents/agents-from-config) take a different route: pass the runtime in `agentconfig.Dependencies.Runtime` and call `runtime.RegisterBuilder(builder)` before `Serve`. One generic workflow then runs every config, including agents created after the worker started.
+
 ## What crosses the boundary
 
-Prompt retrieval, history operations, model calls, tool execution, and skill/sub-agent listing execute through the runtime adapters. Agent middleware runs inside the activity or step performing the operation. MCP calls resolve configuration and credentials on the worker.
+Prompt retrieval, history operations, model calls, tool execution, and skill/sub-agent listing execute through the runtime adapters. The runtimes wrap the agent's skill and MCP clients, so skill listings and reads, and MCP discovery and calls, run as activities or journaled steps; your stores need no runtime-specific code. Agent middleware runs inside the activity or step performing the operation. MCP calls resolve configuration and credentials on the worker.
 
 Background tasks have a separate wait lifecycle that can outlive the parent run. A paused async sub-agent remains pending while someone answers on its own thread. Model and tool completion timestamps are captured inside execution boundaries and retained with the result.
 

@@ -56,6 +56,7 @@
                 "group": "Core concepts",
                 "pages": [
                   "hastekit-sdk/agents/simple-agent",
+                  "hastekit-sdk/agents/agents-from-config",
                   "hastekit-sdk/agents/system-instruction",
                   "hastekit-sdk/responses/structured-output",
                   "hastekit-sdk/agents/conversations/history",
@@ -94,7 +95,6 @@
                   "hastekit-sdk/agents/tools/mcp-tools",
                   "hastekit-sdk/agents/tools/mcp-management",
                   "hastekit-sdk/agents/skills",
-                  "hastekit-sdk/agents/skill-library",
                   "hastekit-sdk/agents/tools/sandbox-tool"
                 ]
               },
@@ -423,5 +423,11 @@
             }]
           }
         ]
-    }
+    },
+    "redirects": [
+      {
+        "source": "/hastekit-sdk/agents/skill-library",
+        "destination": "/hastekit-sdk/agents/skills"
+      }
+    ]
 }

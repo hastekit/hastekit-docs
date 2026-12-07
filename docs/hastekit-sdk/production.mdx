@@ -23,6 +23,8 @@ Use shared database persistence for agents spread across processes. Implement na
 
 Memory brokers cannot deliver events or stops across processes. Use a shared broker for distributed callers and workers, and configure retention to cover expected reconnection windows. Expired stream replay is distinct from persisted conversation history.
 
+For MCP servers that sign in with OAuth, use a credential store that implements `CredentialUpdater` and give every process the same `OAuthCredentialProviderConfig.AuthorizationKey`, so a callback can reach any replica. See [MCP connectors and OAuth](/hastekit-sdk/agents/tools/mcp-management#deployment).
+
 Use shared attachment storage wherever workers need to resolve media. The independent workflow HTTP handler's checkpoints are in memory per handler; build application-owned persisted checkpoint APIs if that is not sufficient.
 
 ## Establish identity at the boundary

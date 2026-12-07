@@ -1,0 +1,137 @@
+---
+title: "Agents from config"
+description: "Define agents as JSON that each user or tenant creates at run time, built from tools, skills, and MCP servers your code offers."
+---
+
+`pkg/agents/agentconfig` describes an agent as data: a serializable `Config` that names its model, instruction, tools, skills, MCP servers, handoffs, and sub-agents. Each namespace can create its own agents at run time, and they run in process, on Temporal, or on Restate without registering anything new on a worker.
+
+A config names what the agent may use and never carries the thing itself. A model is an id your code allowlists; a tool is a name in your tool catalog; skills and MCP servers are picks from your stores. Whoever writes configs chooses among what the server offers and can reach nothing else.
+
+## The parts
+
+| Part | Role |
+|---|---|
+| `agentconfig.Config` | One agent, as JSON |
+| Built-ins | Configs in code, which every namespace can run and none can replace |
+| `agentconfig.NewFileStore(dir)`, `NewMemoryStore()` | Each namespace's own configs |
+| `agentconfig.Builder` | Everything a config may choose among, in code; turns a config into a plain agent |
+| `agentconfig.Registry` | Finds the agents a namespace can run; an `agents.Registry` for AG-UI and routines |
+
+## Set up a registry
+
+Import `pkg/agents`, `pkg/agents/agentconfig`, `pkg/agui`, `pkg/agui/web`, and `pkg/gateway/llm`. With `client` an LLM client and `history` a conversation manager:
+
+```go
+builtIns := []agentconfig.Config{{
+    Name: "concierge",
+    Description: "Answers general questions.",
+    Model: "OpenAI/gpt-4.1-mini",
+    Instruction: "You are a friendly concierge.",
+    Tools: []string{"current_time"},
+}}
+userAgents, err := agentconfig.NewFileStore("./data/agents")
+if err != nil { return err }
+skillStore, err := hastekit.NewDirSkillStore("./skills")
+if err != nil { return err }
+
+builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{
+    // A config naming any other model is refused.
+    Models: agentconfig.AllowModels(func(id string) (llm.Provider, error) {
+        return client.Model(id), nil
+    }, "OpenAI/gpt-4.1-mini", "OpenAI/gpt-4o"),
+    Skills: skillStore,
+    MCP: mcpClient,
+    Tools: map[string]agents.Tool{"current_time": currentTimeTool},
+    History: history,
+})
+if err != nil { return err }
+
+registry, err := agentconfig.NewRegistry(builder, builtIns, userAgents)
+if err != nil { return err }
+return web.Serve(":8080", registry,
+    agui.WithAgentConfigs(),
+    agui.WithNamespaceResolver(authenticatedNamespace),
+)
+```
+
+`Dependencies` also takes `Middlewares`, `ClientTools`, `PromptOptions` (by default the instruction is rendered with `prompts.DefaultResolvers`), a `StreamBroker` for local runs, and a durable `Runtime`. The Builder copies what it is given, so later changes to the maps and slices do not apply. `agentconfig.Models` is a ready map from id to provider when you prefer to list models explicitly.
+
+`NewRegistry` looks an agent up among code agents passed as its last arguments (such as a `hastekit.NewRegistry()` of agents built in code), then built-ins, then the namespace's own configs. The store is read at lookup time, so a config written at run time is found on the next run. A code agent's name is reserved: no namespace can create a config with it, and a config cannot hand off to or call a code agent.
+
+## Write a config
+
+```json
+{
+  "name": "timekeeper",
+  "model": "OpenAI/gpt-4.1-mini",
+  "instruction": "You tell the time.",
+  "tools": ["current_time"],
+  "skills": ["release-review"],
+  "mcp": {"github": {"include": ["get_issue"]}},
+  "handoffs": [{"name": "concierge", "description": "General questions."}],
+  "sub_agents": [{"name": "researcher"}]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `model`, `parameters` | A model id the Builder allows, and its request parameters |
+| `instruction` | The system prompt, rendered with the Builder's prompt resolvers |
+| `max_loops`, `output` | The loop bound, and a JSON schema the final answer must follow |
+| `tools` | Names in the Builder's tool catalog |
+| `skills` | Skill names from the Builder's skill store |
+| `mcp` | MCP servers from the Builder's client, each narrowed to a tool filter; `{}` keeps every tool |
+| `handoffs`, `sticky_handoff` | Agents this one can transfer the conversation to |
+| `sub_agents` | Agents this one calls as tools, keeping the conversation |
+
+An agent has only the skills and MCP servers it picks, and each pick is always on: a run cannot turn it off. A skill name no store lists is ignored, since skills come and go at run time. MCP picks go through `client.Only`, so they share the client's credentials and caches.
+
+A built-in hands off only among built-ins; a namespace's agent reaches built-ins and the namespace's own. A sub-agent runs in the caller's namespace in a conversation of its own, under the `sub-agent` history group, so it never shows among the user's chats. It does not see the caller's conversation: the model tells it what it needs. Its `context_mode` keeps one conversation per caller thread by default.
+
+## Manage configs over HTTP
+
+`agui.WithAgentConfigs()` mounts these routes under `/api/agui` for the requester's namespace:
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/agent-configs` | `{"agents": [...]}`, the namespace's configs by name |
+| POST | `/agent-configs` | Create or replace the config in the body |
+| GET | `/agent-configs/{name}` | One config |
+| PUT | `/agent-configs/{name}` | Create or replace; the body's name must match or be empty |
+| DELETE | `/agent-configs/{name}` | Remove, idempotently |
+| GET | `/agent-choices` | Models, tools, skills, MCP servers, and agents a config may pick |
+
+Writes are checked before they are stored: a model off the allowlist or a tool outside the catalog is refused with 400, and a name a built-in or code agent holds with 409. A namespace that resolves empty is refused, so no request can write built-ins. The routes need an `*agentconfig.Registry` with a store. Protect them with your application's authorization.
+
+The embedded UI's **Agents** sidebar entry, and **New or edit agents…** in the agent menu, open an editor over these routes: pick a model, tools, skills, MCP servers, and handoffs from what the server offers, then chat with the new agent.
+
+For a standalone API, use `agentconfig.NewHandler(store, agentconfig.WithNamespaceResolver(resolve), agentconfig.WithValidator(registry.Validate), agentconfig.WithChoices(registry.Choices))`. Without a resolver it denies every request.
+
+## Durable runs
+
+A config-built agent runs durably through one generic workflow whose input is a snapshot of the configs the run can reach. An agent created after the worker started runs durably with nothing to register, and an edit applies from the next run. Workers need only the Builder:
+
+```go
+runtime, err := hastekit.NewTemporalRuntime("localhost:7233", broker)
+if err != nil { return err }
+defer runtime.Close()
+builder, err := agentconfig.NewBuilder(agentconfig.Dependencies{
+    // ... as above
+    Runtime: runtime,
+})
+if err != nil { return err }
+if err := runtime.RegisterBuilder(builder); err != nil { return err }
+go func() { _ = runtime.Serve(ctx) }() // supervise this in a real service
+```
+
+`hastekit.NewRestateRuntime` works the same way, with `Serve(ctx, addr)`. Callers and workers must be given equal `Dependencies`, since workers rebuild each model, tool, and client from the part of the config each step carries. Background tools in the catalog work everywhere: locally in process, on Temporal as a workflow per task, and on Restate as a service invocation per task.
+
+## Routines
+
+`Registry` is an `agents.Registry`, so a namespace's routines can target its own agents:
+
+```go
+service := routines.NewService(store, &routines.AgentExecutor{Registry: registry})
+```
+
+See the [dynamic agents example](https://github.com/hastekit/agent-sdk-go/tree/master/examples/agents/16_dynamic_agents) for a runnable server with all three runtimes.

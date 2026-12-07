@@ -7,7 +7,7 @@ description: "Schedule one-time or recurring agent instructions and track each o
 
 ## Create a local scheduler
 
-Import `pkg/routines`. With `registry` containing your configured agents:
+Import `pkg/agents` and `pkg/routines`. With `registry` a `hastekit.NewRegistry()` containing your configured agents:
 
 ```go
 definitions, err := routines.OpenJSONLStore("./data/routines.jsonl")
@@ -16,7 +16,7 @@ defer definitions.Close()
 state, err := routines.OpenJSONLStateStore("./data/routine-state.jsonl")
 if err != nil { return err }
 defer state.Close()
-service := routines.NewService(definitions, &routines.AgentExecutor{Registry: registry})
+service := routines.NewService(definitions, &routines.AgentExecutor{Registry: agents.StaticRegistry(registry)})
 scheduler := routines.NewLocalScheduler(service, state, routines.SchedulerConfig{})
 
 _, err = service.Create(ctx, "tenant-123", routines.Definition{
@@ -28,6 +28,8 @@ _, err = service.Create(ctx, "tenant-123", routines.Definition{
 if err != nil { return err }
 return scheduler.Run(ctx)
 ```
+
+`AgentExecutor.Registry` is an `agents.Registry`, and agents are looked up in the routine's own namespace. `agents.StaticRegistry` offers agents built in code to every namespace; pass an [`agentconfig.Registry`](/hastekit-sdk/agents/agents-from-config) instead to let routines target the agents a namespace created. `hastekit.NewRoutineService(registry, store)` is a shorthand for the code-agent case.
 
 Use different files for definitions and execution state. `Run` blocks until shutdown or an error. In an HTTP service, supervise it alongside the server and wait for it to stop before closing stores. Create definitions through a one-time setup path or management API; repeating `Create` on every restart creates new routines.
 

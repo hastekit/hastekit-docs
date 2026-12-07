@@ -29,7 +29,7 @@ _ = agent
 return runtime.Serve(ctx, ":9080")
 ```
 
-`NewAgent` registers its resolved configuration with the supplied runtime. `WithRuntime` accepts only the runtime; its broker comes from `Runtime.StreamBroker()`. Register every participating agent before calling `Serve`.
+`NewAgent` registers its resolved configuration with the supplied runtime. For [agents built from config](/hastekit-sdk/agents/agents-from-config), call `runtime.RegisterBuilder(builder)` instead, before `Serve`. `WithRuntime` accepts only the runtime; its broker comes from `Runtime.StreamBroker()`. Register every participating agent before calling `Serve`.
 
 The runtime constructor returns an error and does not start workers in the background. `Serve` blocks until cancellation or failure. In a service hosting HTTP and workers together, supervise both and propagate startup errors; do not discard a `Serve` error in an unobserved goroutine.
 

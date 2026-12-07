@@ -1,6 +1,6 @@
 ---
 title: "Migration notes"
-description: "Update older examples for skill clients, store-based MCP, sub-agents, sandbox providers, and thread metadata."
+description: "Update older examples for skill stores, store-based MCP, agent registries, sub-agents, sandbox providers, and thread metadata."
 ---
 
 These notes describe the APIs in the current SDK checkout. Pin the Go module and frontend package versions used by your application. Persisted history and durable execution histories may need separate compatibility handling.
@@ -9,10 +9,17 @@ These notes describe the APIs in the current SDK checkout. Pin the Go module and
 
 | Older pattern | Current API |
 |---|---|
-| `Skills`, `SkillProvider`, `SkillSet`, or `NewFilesystemSkillSet` | `AgentConfig.SkillClient`; `skills.NewClient(store).WithGlobalSkills(source)` |
+| `Skills`, `SkillProvider`, `SkillSet`, or `NewFilesystemSkillSet` | `AgentConfig.SkillClient: hastekit.NewSkillClient(store)` |
+| `NewDirSource`, `NewFSSource`, `NewBundleSource`, `NewStoreSource`, `WithGlobalSkills` | `skills.NewDirStore` or `skills.NewFSStore`, or your own `skills.Store` |
+| `skills.NewFileStore`, `NewS3Store`, `skills.NewHandler`, `agui.WithSkillStore` | Your own `skills.Store` and upload routes; the SDK has no skill library |
 | `pkg/skills` | `pkg/agents/skills` |
 | `pkg/attachments` | `pkg/agents/attachments` |
-| Endpoint/options-based `NewMCPClient` and connector slices | `mcpclient.NewClient(stores...)`; set `AgentConfig.MCPClient` |
+| Endpoint/options-based `NewMCPClient` and connector slices | `mcpclient.NewClient(store, options...)`; set `AgentConfig.MCPClient` |
+| `NewMemoryStore().WithMCPServerConfig(...)`, `NewStore`, several stores | `mcpclient.NewInlineStore(configs...)` or `NewFileStore(path)`, one store per client |
+| `client.WithCredentials(...)`, `client.WithSchemaCache(...)` | `mcpclient.WithCredentials` and `WithSchemaCache` passed to `NewClient` |
+| `agui.WithMCPStore(store, ...)` | `agui.WithMCPClient(client, ...)` |
+| `MCPServerConfigStore`, `Connector`, `CredentialProviderFn(ctx, ns, connector, rc)` | `mcpclient.Store`; providers receive the `ServerConfig` |
+| `web.Handler(registry)`, `agui.NewHandler(registry)` with a `hastekit.NewRegistry()` | Wrap it: `agents.StaticRegistry(registry)`, or pass an `agentconfig.Registry` |
 | `agents.MCPToolset` in workflow dependencies | `agents.MCPClient` |
 | `sandbox.Manager` and an image argument to tools | `sandbox.Provider` and a configured profile name |
 | `Model` / `Instructions` on `AgentConfig` | `LLM` / `Instruction: hastekit.NewPrompt(...)` |
@@ -20,27 +27,31 @@ These notes describe the APIs in the current SDK checkout. Pin the Go module and
 | Separate start/stream methods | `Run` for a result; `Execute` for a handle |
 | Before/after hooks | `AgentConfig.Middlewares` with `agents.NoopMiddleware` and `Wrap...` methods |
 
-## Skill clients and selection
+## Skill stores and selection
 
-Import `pkg/agents/skills`. Folder and embedded sources are now `NewDirSource` and `NewFSSource`; inline bundles use `NewBundleSource`, and an application-managed store namespace uses `NewStoreSource`.
+A store lists and reads skills; `skills.NewClient(store)` (`hastekit.NewSkillClient`) is the agent's `SkillClient`. `skills.NewDirStore(dir)` and `skills.NewFSStore(fsys)` serve one folder, one subfolder per skill, and replace the source types. A folder store is a static catalog that every namespace sees. There are no global and user layers: a store marks skills runs may not turn off `AlwaysOn`.
 
-Globals are always enabled and cannot be overridden by user content. Duplicate global names fail catalog construction. User skills are enabled by default; `agents.SkillSelection` has only `Disable`. Remove old `Enable` lists and per-entry required/blocked/optional policies. HTTP clients send `forwardedProps.skills: {"disable":[...]}`.
+The bundle stores, S3 store, listing caches, upload routes, and embedded skill library were removed. A host that keeps skills per namespace or takes uploads implements `skills.Store` over its own storage and serves its own routes. `GET /agents/{agent}/skills` lists an agent's skills as `skills` (always on) and `optional`.
 
-The client methods take namespace explicitly: `ListSkills(ctx, namespace, runContext)` and `ReadSkill(ctx, namespace, runContext, name, file)`. The agent picker API adds a selection argument. A run-context key named `Namespace` is not a storage scope.
-
-Existing bundle stores still provide complete-bundle persistence, management APIs, and listing caches. See [Skills](/hastekit-sdk/agents/skills) and [Skill storage](/hastekit-sdk/agents/skill-library).
+`agents.SkillSelection` has only `Disable`; HTTP clients send `forwardedProps.skills: {"disable":[...]}`. Store methods take namespace explicitly: `ListSkills(ctx, namespace, runContext)` and `ReadSkill(ctx, namespace, runContext, name, file)`. A run-context key named `Namespace` is not a storage scope. `agents.SkillClient` now lists skills and hands out the run's skill tools (`GetSkillTools`, `GetSkillHint`); it no longer reads them itself. See [Skills](/hastekit-sdk/agents/skills).
 
 ## MCP stores and credentials
 
-Define servers with `mcpclient.ServerConfig` in a memory, file, or custom store. Use `WithMCPServerConfig` for developer-owned inline definitions. Client configuration uses `WithCredentials` and `WithSchemaCache`; transport, filters, approval rules, metadata, and OAuth application settings belong in each server definition.
+A client reads its servers from one store: `NewInlineStore(configs...)` for servers in code, `NewFileStore(path)` for a `{"servers": [...]}` file, or your own `mcpclient.Store`. The SDK's stores serve the same servers to every namespace; a host's own store can add servers for one namespace, which are held to user rules. Replace the empty-namespace "global" convention with `AlwaysOn: true` on servers runs may not turn off; every other server is enabled unless disabled by `Input.MCP`. Use `client.Only(...)` to give an agent part of a catalog.
 
-Global records have an empty namespace and stay enabled. User records are namespace-scoped and enabled unless disabled by `Input.MCP`. Per-run tool filters narrow the configured filters. Dynamic configuration and browser OAuth management are supported; old documentation describing them as future features no longer applies.
+The connector handler (`mcpclient.NewHandler(client, ...)`, `agui.WithMCPClient`) lists connectors and runs OAuth; it no longer writes definitions. Hosts that let users add servers serve their own write routes, validating with `mcpclient.ValidateServerConfig`, and call the OAuth provider's `Disconnect` on delete.
+
+OAuth uses one authorization-code flow with PKCE for every server, discovering and registering a client where the server supports it. Set `OAuthCredentialProviderConfig.AuthorizationKey` (32 or more random bytes, the same in every process) so a callback can reach any replica; without it, callbacks must reach the process that started them. See [MCP connectors and OAuth](/hastekit-sdk/agents/tools/mcp-management).
 
 Custom MCP clients implement `ListTools(ctx, namespace, runContext, ...selection)` and `CallTool(ctx, descriptor, call)`. Update workflow `Dependencies.MCPServers` to `map[string]agents.MCPClient`.
 
+## Agent registries
+
+HTTP handlers and routines take an `agents.Registry`, which finds agents per namespace: `Agent(ctx, namespace, name)` and `AgentNames(ctx, namespace)`. Wrap a `hastekit.NewRegistry()` with `agents.StaticRegistry` for `web.Handler`, `agui.NewHandler`, and `routines.AgentExecutor`, or pass an [`agentconfig.Registry`](/hastekit-sdk/agents/agents-from-config) to serve agents namespaces create at run time.
+
 ## Cache contracts
 
-MCP `SchemaCache` and skills `KeyValueStore` independently define `Get(ctx, key) ([]byte, bool, error)`, `Set(ctx, key, value, ttl) error`, and `Delete(ctx, key) error`. Concrete memory and Redis implementations live in `pkg/cache`. There is no cache-wide `Clear` contract. Configure MCP cache TTL/scope on server definitions and skill cache TTL on the store.
+MCP `SchemaCache` defines `Get(ctx, key) ([]byte, bool, error)`, `Set(ctx, key, value, ttl) error`, and `Delete(ctx, key) error`. Concrete memory and Redis implementations live in `pkg/cache`. There is no cache-wide `Clear` contract. Configure MCP cache TTL and scope on server definitions.
 
 ## Delegation and paused background tasks
 

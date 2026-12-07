@@ -7,14 +7,14 @@ The AG-UI handler exposes registered agents through HTTP and server-sent events.
 
 ## Mount the embedded UI
 
-With `agent` constructed, import `github.com/hastekit/agent-sdk-go/pkg/agui/web`:
+With `agent` constructed, import `github.com/hastekit/agent-sdk-go/pkg/agents` and `github.com/hastekit/agent-sdk-go/pkg/agui/web`:
 
 ```go
 registry := hastekit.NewRegistry()
 if err := registry.Register(agent); err != nil { return err }
 server := &http.Server{
     Addr: ":8080",
-    Handler: web.Handler(registry),
+    Handler: web.Handler(agents.StaticRegistry(registry)),
     ReadHeaderTimeout: 5 * time.Second,
 }
 return server.ListenAndServe()
@@ -22,7 +22,9 @@ return server.ListenAndServe()
 
 The UI is served at `/`, with a basic fallback at `/basic.html`. API routes are mounted under `/api/agui`. Static assets are embedded in the binary, so applications importing the package do not need to build the frontend themselves.
 
-For endpoints without the UI, use `agui.NewHandler(registry)`. The route table below is relative to that handler; prepend `/api/agui` when using `web.Handler`.
+The handlers take an `agents.Registry`, which finds the agents a request's namespace can run. `agents.StaticRegistry` offers agents built in code to every namespace; an [`agentconfig.Registry`](/hastekit-sdk/agents/agents-from-config) adds the agents each namespace creates at run time.
+
+For endpoints without the UI, use `agui.NewHandler(agents.StaticRegistry(registry))`. The route table below is relative to that handler; prepend `/api/agui` when using `web.Handler`.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -86,7 +88,11 @@ Use the same persistence and broker infrastructure on replicas serving the same 
 
 ## Catalogs and management
 
-`GET /agents/{agent}/skills` returns the agent's current catalog. `agui.WithSkillStore` enables the user library at `/skills`; `agui.WithMCPStore` enables configuration and OAuth routes at `/mcp`. User skills and MCP servers are enabled unless listed in `forwardedProps.skills.disable` or `forwardedProps.mcp.disable`; developer-owned globals stay enabled.
+`GET /agents/{agent}/skills` lists the agent's skills: `skills` are always on, `optional` may be turned off. `agui.WithMCPClient(client, mcpclient.WithOAuth(provider))` mounts the connector listing and OAuth routes at `/mcp`; see [MCP connectors and OAuth](/hastekit-sdk/agents/tools/mcp-management). Skills and MCP servers are enabled unless listed in `forwardedProps.skills.disable` or `forwardedProps.mcp.disable`; those marked always-on stay enabled. Neither skills nor MCP servers are added or edited through these routes: the host serves its own management routes for storage it owns.
+
+`agui.WithAgentConfigs()` mounts `/agent-configs` and `/agent-choices`, where each namespace manages the agents it creates at run time; see [Agents from config](/hastekit-sdk/agents/agents-from-config).
+
+The embedded UI's sidebar lists conversations, routines, and, with agent configs enabled, an **Agents** editor. Its composer **+** menu lists the agent's skills and MCP servers, lets the user turn optional ones off, and opens the MCP servers dialog where users connect their accounts.
 
 The handler also accepts frontend tool definitions in the run's `tools` array. Matching tool messages continue a waiting run or resume a timed-out client tool. See [frontend tools](/hastekit-sdk/agents/tools/client-tools) and [React integration](/hastekit-sdk/agents/serving-agents/react).
 

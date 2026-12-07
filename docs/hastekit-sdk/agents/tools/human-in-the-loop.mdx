@@ -7,7 +7,7 @@ An interruption is a successful suspension of an agent run, not an execution err
 
 ## Require approval
 
-For a typed function tool, pass `hastekit.WithNeedsApproval(true)`. For a custom tool, set `BaseTool.RequiresApproval`. For MCP tools, use `mcpclient.WithApprovalRequiredTools`.
+For a typed function tool, pass `hastekit.WithNeedsApproval(true)`. For a custom tool, set `BaseTool.RequiresApproval`. For MCP tools, list the original tool names in the server's `ServerConfig.ApprovalRequiredTools`.
 
 The agent asks for approval before executing the action. Unrelated calls that do not require approval may already have completed. Rejecting a pending call does not undo those actions.
 

@@ -1,28 +1,16 @@
 ---
-title: "MCP configuration and OAuth"
-description: "Let users manage remote MCP servers and connect accounts without rebuilding agents."
+title: "MCP connectors and OAuth"
+description: "List each user's MCP connectors and let them connect their accounts to servers that sign in with OAuth."
 ---
 
-MCP configuration and credentials have separate stores. Definitions describe the endpoint and OAuth application; credentials hold each namespace's account grant. Share the stores and credential provider between agent execution and HTTP management.
+Server definitions and account grants live apart. The client's store holds definitions, including each server's OAuth application settings. A `CredentialStore` holds each namespace's tokens. One `OAuthCredentialProvider`, shared by the client and the HTTP handler, resolves and refreshes those tokens for runs and stores them when a user connects.
 
-## Persist definitions
+## Connect an OAuth server
 
-```go
-store, err := mcpclient.NewFileStore("./data/mcp-config.json")
-if err != nil { return err }
-client := mcpclient.NewClient(store)
-```
-
-The file is a JSON array of `ServerConfig` values. An empty namespace means global; a user record belongs to one namespace. File stores reload on listing and atomically replace their file on writes. Use a transactional custom store for concurrent writes across processes. `NewStore(customStore)` adds inline configuration views to a custom store.
-
-Pass `client` to `AgentConfig.MCPClient`. For the embedded UI, pass `agui.WithMCPStore(store)` to `web.Handler` and configure its namespace resolver. Management routes use the authenticated namespace; clients cannot choose another one in a request body.
-
-## Connect OAuth accounts
-
-Import `pkg/agents/mcpclient`. This example assumes the remote server supports authorization discovery and dynamic client registration:
+Import `pkg/agents/mcpclient`, `pkg/agui`, and `pkg/agui/web`. This example assumes the server publishes its authorization metadata and accepts dynamic client registration:
 
 ```go
-store = store.WithMCPServerConfig([]mcpclient.ServerConfig{{
+notes := mcpclient.ServerConfig{
     Name: "notes",
     Endpoint: "https://notes.example.com/mcp",
     Transport: mcpclient.TransportStreamableHTTP,
@@ -30,40 +18,108 @@ store = store.WithMCPServerConfig([]mcpclient.ServerConfig{{
     Authorization: &mcpclient.OAuthConfig{
         RedirectURL: "http://localhost:8080/api/agui/mcp/notes/callback",
     },
-}})
+}
 tokens, err := mcpclient.NewFileCredentialStore("./data/mcp-credentials")
 if err != nil { return err }
 defer tokens.Close()
 provider, err := mcpclient.NewOAuthCredentialProvider(mcpclient.OAuthCredentialProviderConfig{
     Store: tokens,
+    // The same 32 or more random bytes in every process, so a callback may reach any.
+    AuthorizationKey: authorizationKey,
 })
 if err != nil { return err }
-client := mcpclient.NewClient(store).WithCredentials(provider)
-_ = client // Use in AgentConfig.MCPClient.
+client := mcpclient.NewClient(mcpclient.NewInlineStore(notes), mcpclient.WithCredentials(provider))
+
+// Give client to AgentConfig.MCPClient, then mount the same client and provider.
+handler := web.Handler(agents.StaticRegistry(registry),
+    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
+)
 ```
 
-Replace the endpoint and callback with your server and deployment. Supply `ClientID` and `ClientSecret` when using a registered application. For servers without discovery, also provide `AuthURL` and `TokenURL`; explicitly configured endpoints require a client ID.
+Replace the endpoint and callback with your server and deployment, and register the complete callback URL with the authorization server. Visiting `/api/agui/mcp/notes/connect` starts authorization; the callback exchanges the code and stores refreshable credentials under the user's namespace. Later runs resolve those tokens automatically. A server whose user has not connected reports an authentication status instead of failing the run.
 
-Mount the same provider using `agui.WithMCPStore(store, mcpclient.WithOAuth(provider))`. Visiting `/api/agui/mcp/notes/connect` starts authorization. The callback checks browser-bound state and PKCE, then stores refreshable credentials. Missing credentials are reported as authentication status during discovery.
+Pass the agents' whole client to `WithMCPClient`, not one narrowed with `Only`. The handler reads OAuth settings from the client's current definitions, so a user can connect before the first agent run.
 
-## Management routes
+## OAuth settings
 
-The following paths are relative to the embedded UI's `/api/agui` prefix:
+| Server publishes | Set in `OAuthConfig` |
+|---|---|
+| Authorization metadata and accepts registration | `RedirectURL` only |
+| Authorization metadata, using your own OAuth application | `RedirectURL`, `ClientID`, and `ClientSecret` |
+| No metadata, such as Gmail | `RedirectURL`, `ClientID`, `ClientSecret`, `AuthURL`, and `TokenURL` |
+
+`Scopes` overrides the scopes the server asks for, and `AuthCodeParams` adds parameters to the authorization request, such as `{"prompt": "consent"}`.
+
+Without `AuthURL` and `TokenURL`, connecting discovers the authorization server first, using the MCP Go SDK's metadata functions: the protected resource metadata (RFC 9728), then the authorization server's metadata (RFC 8414), and, without a `ClientID`, registers a public client there (RFC 7591). Every server then goes through the same flow: the authorization code grant with PKCE, with the `resource` indicator (RFC 8707) for discovered servers, an `iss` check (RFC 9207), and `offline_access` when offered.
+
+The registered client and discovered endpoints are kept in the credential store beside the grant, so runs refresh through them and connecting again reuses the registration. A server with neither registration nor a configured client cannot be connected, and `/connect` says so before redirecting anywhere.
+
+## Routes
+
+These paths are relative to the embedded UI's `/api/agui` prefix:
 
 | Method | Path | Behavior |
 |---|---|---|
-| GET | `/mcp/` | Visible definitions without secrets, including connection/error status |
-| PUT | `/mcp/{server}` | Create or replace the user's definition |
-| DELETE | `/mcp/{server}` | Remove the user's definition and associated grant |
-| GET | `/mcp/{server}/connect` | Begin OAuth |
-| GET | `/mcp/{server}/callback` | Finish OAuth |
+| GET | `/mcp/` | The requester's connectors, without secrets |
+| GET | `/mcp/{server}/connect` | Start OAuth with the current definition |
+| GET | `/mcp/{server}/callback` | Finish OAuth in the browser that started it |
+| POST | `/mcp/{server}/callback` | Finish an attempt the app's own page relays |
 
-Global and inline definitions are read-only. A user definition can contain literal headers or its own OAuth settings, but cannot contain templates, stdio commands, environment variables, or `UseCredentials`. Public-address checks apply when connecting, including DNS results and redirects. Trusted global definitions may use internal services.
+Each listed connector reports `name`, `transport`, `alwaysOn`, `readOnly` (no namespace owns it), `oauth`, `connected` for OAuth servers, and an `error` when its definition is unusable. OAuth routes require `WithOAuth`.
 
-A standalone handler is `mcpclient.NewHandler(store, mcpclient.WithNamespaceResolver(resolve), mcpclient.WithOAuth(provider))`; mount it with `http.StripPrefix`. Without a trusted namespace resolver it denies requests.
+The handler never writes definitions. A host that lets users add servers keeps them in its own [store](/hastekit-sdk/agents/tools/mcp-tools#your-own-store) and serves its own write routes.
+
+A standalone handler is `mcpclient.NewHandler(client, mcpclient.WithNamespaceResolver(resolve), mcpclient.WithOAuth(provider))`; mount it with `http.StripPrefix`. Without a trusted namespace resolver it denies every request.
+
+## Apps that authenticate with headers
+
+A navigation sends cookies but not an `Authorization` header, so an app whose API authenticates with headers starts and finishes consent from a script:
+
+1. Set the definition's `RedirectURL` to a page of the app's own.
+2. `GET /mcp/{server}/connect` with `Accept: application/json` and the app's usual headers. The handler answers `{"authorizationUrl": "..."}` instead of redirecting; open that URL, in a popup for example.
+3. The authorization server sends the browser to the app's page with `code`, `state`, and possibly `iss` (or `error`). The app sends `POST /mcp/{server}/callback` with `{"state", "code", "iss"}`, or `{"state", "error"}`, authenticated as usual. The handler answers 204 when the account is connected.
+
+An attempt started this way binds to the authenticated user rather than a browser cookie, and never finishes through the GET callback.
+
+## A server's own credentials provider
+
+A server defined in code can carry a `CredentialsProvider` that supplies its credentials in place of the client's provider, for tokens that come from somewhere the client's provider knows nothing about, such as a token service of the host's own:
+
+```go
+type platformTokens struct{ tokens *TokenService }
+
+func (p *platformTokens) Resolve(ctx context.Context, namespace string, server mcpclient.ServerConfig, _ map[string]any) (*mcpclient.Credential, error) {
+    source, err := p.tokens.ForUser(ctx, namespace, server.Endpoint) // an oauth2.TokenSource
+    if errors.Is(err, ErrNotSignedIn) {
+        // The server reports itself not connected.
+        return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, err)
+    }
+    if err != nil { return nil, err }
+    return &mcpclient.Credential{Principal: namespace, TokenSource: source}, nil
+}
+
+client := mcpclient.NewClient(mcpclient.NewInlineStore(
+    mcpclient.ServerConfig{Name: "planner", Endpoint: "https://mcp.example.com/planner/mcp", CredentialsProvider: &platformTokens{tokens}},
+    mcpclient.ServerConfig{Name: "notes", Endpoint: "https://notes.example.com/mcp", Authorization: notesOAuth},
+    mcpclient.ServerConfig{Name: "docs", Endpoint: "https://docs.example/mcp"},
+), mcpclient.WithCredentials(provider))
+```
+
+The token source is asked for a token on every request, and pooled connections outlive the run that opened them, so it must renew its own tokens and never depend on the run's context. Give the server a token minted for it, never the user's own token. The field is never JSON, so only definitions given to `NewInlineStore` can carry one. A definition sets at most one of `Authorization`, `UseCredentials`, and `CredentialsProvider`, and needs an HTTP transport.
+
+For a custom provider shared by several servers, implement `CredentialProvider.Resolve`, set `UseCredentials: true` on those servers, and pass the provider with `mcpclient.WithCredentials`. It needs no OAuth routes.
 
 ## Deployment
 
-The file credential store contains plaintext tokens in private files. Protect its directory. Share one provider in a process to coordinate refreshes. Multi-process deployments need persistence and refresh coordination suitable for concurrent token rotation.
+Nothing is kept while an authorization is in progress. `/connect` seals the attempt (the PKCE verifier, its expiry, and for a discovered server the client, endpoints, resource and issuer) into the OAuth `state` with AES-GCM, under a key derived from `AuthorizationKey` and bound to the namespace and server that started it. Any process with the same key opens it at the callback, so the callback may reach any replica and survives restarts.
 
-OAuth state is process-local and expires after ten minutes, so connect and callback must reach the same handler instance. Register the complete callback URL and keep credentials available until all requests and workers finish. Changing the definition's OAuth client or token endpoint can require reconnection.
+- Give every process the same `AuthorizationKey`, at least 32 random bytes, and keep it as secret as the tokens. Changing it fails only the attempts in progress. Without one, each provider makes its own random key, and callbacks must reach the process that started them.
+- An attempt expires after ten minutes. The state never carries a client secret; the callback takes it from the definition, or from the registered client.
+- A replayed callback brings back a code the authorization server has already exchanged, which it refuses.
+
+Tokens are stored by namespace and `OAuthCredentialKey(config)`, which binds the definition's owner, server name, and OAuth client. Changing a definition's client ID or token URL requires the user to reconnect, and an attempt started before such a change is refused; other edits keep the grant. Pass the key to `CredentialStore.Delete`, or call the provider's `Disconnect`, to forget an account.
+
+The file credential store keeps plaintext tokens in private files: protect its directory. One shared provider coordinates refreshes and callback writes in a process. Multi-process deployments need a credential store that implements `CredentialUpdater`, so concurrent refreshes of one grant rotate its refresh token once.
+
+OAuth URLs require HTTPS; only definitions no namespace owns may use loopback HTTP for local development. Token exchange and refresh for a namespace's own definitions use the same public-address checks as its MCP endpoint, and a provider's custom `HTTPClient` applies only to definitions no namespace owns.
