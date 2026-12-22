@@ -79,7 +79,7 @@ lead, err := hastekit.NewAgent(&hastekit.AgentConfig{
 |---|---|
 | Principal, `ForwardedProps`, `AppState`, and turn `Context` | Yes, as copies |
 | Attachments | Yes, through the shared conversation ID |
-| Sandbox | Only a copy of the caller itself, and depending on the [provider](/hastekit-sdk/agents/tools/sandbox-tool#state-and-commands) |
+| Sandbox | Yes, except with E2B; see [sandbox state](/hastekit-sdk/agents/tools/sandbox-tool#state-and-commands) |
 | Messages | No: the message must say everything the sub-agent needs |
 | Run state, such as activated tools and paused calls | No |
 
