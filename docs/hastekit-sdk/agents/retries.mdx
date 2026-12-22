@@ -1,6 +1,6 @@
 ---
 title: "Retries and timeouts"
-description: "Set model retry budgets, fallback targets, and execution deadlines explicitly."
+description: "Set model retry budgets, fallback targets, model routing, and execution deadlines explicitly."
 ---
 
 Agent model resilience belongs in `AgentConfig.Middlewares`. Import `pkg/agents/middleware` for retries and fallback around a complete model call, including stream consumption.
@@ -19,6 +19,33 @@ config.Middlewares = []agents.Middleware{
 The first middleware is outermost. This ordering gives each target its retry budget before moving to the next model. `MaxAttempts` includes the initial call. Configure `Backoff`, `Retryable`, or `RetryableStreamError` to customize classification and delay.
 
 Retries and fallback stop once a chunk has been published, so two attempts cannot be mixed into one visible answer. Cancellation, deadlines, stream-transform failures, and stop requests also prevent repetition. The durable adapters recognize terminal model-call failures so activity retries do not restart an exhausted policy.
+
+A request too large for the model's context is not retried unchanged. With an [LLM summarizer](/hastekit-sdk/agents/conversations/summarization) configured, the agent compacts the conversation and tries again.
+
+## Route each run to a model
+
+`middleware.NewRouter` picks a model from a run's first model call and keeps it for the rest of the run, so a tool loop stays on one model and its prompt cache. The user's next turn decides again. `NewTierDecider` asks a [decision model](/hastekit-sdk/responses/decisions) which tier fits:
+
+```go
+router := middleware.NewRouter(middleware.NewTierDecider(middleware.TierDeciderConfig{
+    Model: client.Model("OpenAI/gpt-6-luna"),
+    Tiers: []middleware.Tier{
+        {Name: "simple", Description: "Greetings, lookups, and short factual answers.", Target: "OpenAI/your-small-model"},
+        {Name: "complex", Description: "Multi-step analysis, planning, or code changes.", Target: "Anthropic/your-large-model"},
+    },
+    MinConfidence: 0.6,
+    Default: "complex",
+}))
+config.Middlewares = []agents.Middleware{
+    router,
+    middleware.NewFallbackModels("Anthropic/your-fallback-model"),
+    middleware.NewRetry(middleware.RetryConfig{MaxAttempts: 3}),
+}
+```
+
+Put the router first, so a routed model that fails still falls back. The agent's LLM client must hold credentials for every target. For rules of your own, pass a `middleware.DeciderFunc` that returns a `responses.Routing` with a `Target`; an empty target keeps the agent's model. A decider that fails leaves the agent's model in place; a tier decider uses its `Default` tier first.
+
+Only the loop's own calls are routed. The choice is saved with each message in `Message.Generation.Routing`: target, tier, confidence, and reason.
 
 ## Agent and provider middleware
 

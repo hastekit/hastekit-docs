@@ -1,0 +1,76 @@
+---
+title: "Remote agents"
+description: "Call agents in other services over the A2A protocol, as a tool or as an agent of your own."
+---
+
+A remote agent runs somewhere else, built with any framework, and is reached over the [A2A protocol](https://a2a-protocol.org). Offer it to an agent as a tool, or wrap it in a proxy that your application serves like its own agents.
+
+## Describe the remote agent
+
+Import `pkg/agents` and `pkg/agents/tools`:
+
+```go
+support, err := hastekit.NewRemoteAgent(hastekit.RemoteAgentOptions{
+    Name: "support",
+    URL: "https://support.example.com",
+    Headers: func(ctx context.Context, call *agents.ToolCall) (map[string]string, error) {
+        token, err := supportToken(ctx, call.Principal)
+        if err != nil { return nil, err }
+        return map[string]string{"Authorization": "Bearer " + token}, nil
+    },
+})
+if err != nil { return err }
+defer support.Close()
+```
+
+`supportToken` is your own function. Create the remote agent once and reuse it: it keeps the agent's card and connections. Nothing is sent until the first call, so a remote agent that is down does not stop your service from starting.
+
+| Option | Purpose |
+|---|---|
+| `URL` | The agent's base URL, which serves `/.well-known/agent-card.json`, or the card's own URL |
+| `Endpoint` | An A2A 1.0 JSON-RPC endpoint, called without reading a card; give this or `URL` |
+| `Headers` | Credentials and identity to send with a call; an error fails the call before anything is sent |
+| `Timeout` | Bounds one call; five minutes by default |
+| `TaskTimeout` | Bounds a background task; one hour by default |
+| `MaxAnswerBytes` | Cuts longer answers with a note; 64 KiB by default |
+| `TrustCardEndpoint` | Lets the card send calls to another origin than `URL`'s |
+| `HTTPClient` | Makes the requests; the default follows no redirects |
+
+Only the model's message and what `Headers` returns leave your process. The principal, `ForwardedProps`, and history do not. By default a card can name only endpoints on `URL`'s own origin, since the remote side writes the card and every call carries your credentials.
+
+## Offer it as a tool
+
+```go
+askSupport := tools.NewRemoteAgentTool(
+    "ask_support",
+    "Ask the support agent, which knows the product's documentation and known issues.",
+    support,
+    tools.SubAgentContextModeIsolated,
+)
+```
+
+Add it to `AgentConfig.Tools`. `NewAsyncRemoteAgentTool` takes the same arguments, answers at once, and delivers the remote agent's answer when its task is done. The [context modes](/hastekit-sdk/agents/multi-agents/sub-agents#choose-thread-behavior) work as they do for sub-agents in your process.
+
+A remote agent that asks for more information does not pause the caller. Its question is the tool's result, and the next call in that conversation answers it. One waiting for an authorization that only its own side can give says so in its result.
+
+Pass `agents.RemoteAgentRequiresApproval` to ask the user before each call, or `agents.RemoteAgentTopLevelOnly` to keep the tool from sub-agents.
+
+A message to an async task that is still working is sent to that task. The remote agent must accept messages for a running task, as agents served by this SDK do; otherwise the model is told that the message was not taken.
+
+## Stand in for a remote agent
+
+A proxy is an agent in your process whose every turn the remote agent answers. Register it, serve it over AG-UI, hand off to it, or use it as a sub-agent. It keeps threads, history, and streams of its own:
+
+```go
+agent, err := hastekit.NewRemoteAgentProxy(support, &hastekit.RemoteAgentProxyConfig{
+    History: conversationHistory,
+})
+if err != nil { return err }
+if err := registry.Register(agent); err != nil { return err }
+```
+
+The proxy has no tools of its own, and its `Middlewares` see each turn as a model call. The remote agent must support A2A 1.0's `tasks/list`; without it, runs fail with `agents.ErrRemoteAgentListsNoTasks`.
+
+## Serve your agents to others
+
+The AG-UI handler already exposes every registered agent over A2A. See [agent-to-agent HTTP](/hastekit-sdk/agents/serving-agents/overview#agent-to-agent-http). The SDK repository has runnable examples of a [remote sub-agent](https://github.com/hastekit/agent-sdk-go/tree/master/examples/agents/17_a2a_remote_sub_agent) and of [agents written in Python](https://github.com/hastekit/agent-sdk-go/tree/master/examples/agents/18_a2a_python).

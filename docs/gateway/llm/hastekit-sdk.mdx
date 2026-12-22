@@ -8,7 +8,7 @@ The HasteKit SDK provides a Go client library for making LLM calls through the H
 
 ## Prerequisites
 
-- Golang v1.25.0 or later
+- Go 1.25.3 or later
 - A running HasteKit LLM Gateway instance
 - A virtual key configured in the gateway (see [Virtual Keys](/gateway/llm/virtual-keys))
 
@@ -31,47 +31,39 @@ import (
     "context"
     "fmt"
     "log"
+    "net/http"
+    "os"
 
-    hastekit "github.com/hastekit/agent-sdk-go"
-    "github.com/hastekit/agent-sdk-go/pkg/gateway/llm"
     "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
-    "github.com/hastekit/agent-sdk-go/internal/utils"
+    "github.com/hastekit/agent-sdk-go/pkg/hastekitgateway"
+    "github.com/hastekit/agent-sdk-go/pkg/utils"
 )
 
 func main() {
-    // Initialize the SDK with gateway configuration
-    client, err := hastekit.New(&hastekit.ClientOptions{
-        ServerConfig: hastekit.ServerConfig{
-            Endpoint:  "http://localhost:6060",  // Your HasteKit gateway endpoint
-            VirtualKey: "sk-hk-your-virtual-key-here",  // Your virtual key
+    config := &hastekitgateway.Config{
+        Endpoint:   "http://localhost:6060", // Your HasteKit gateway endpoint
+        VirtualKey: os.Getenv("HASTEKIT_VIRTUAL_KEY"),
+        HttpClient: http.DefaultClient,
+    }
+    model := config.NewLLMClient().Model("OpenAI/gpt-4.1-mini")
+
+    resp, err := model.NewResponses(context.Background(), &responses.Request{
+        Instructions: utils.Ptr("You are a helpful assistant."),
+        Input: responses.InputUnion{
+            OfString: utils.Ptr("What is the capital of France?"),
         },
     })
     if err != nil {
         log.Fatal(err)
     }
 
-    // Make an LLM call
-    resp, err := client.NewResponses(
-        context.Background(),
-        &responses.Request{
-            Model: "OpenAI/gpt-4.1-mini",
-            Instructions: utils.Ptr("You are a helpful assistant."),
-            Input: responses.InputUnion{
-                OfString: utils.Ptr("What is the capital of France?"),
-            },
-        },
-    )
-    if err != nil {
-        log.Fatal(err)
-    }
-
-    // Extract and print the response
     for _, output := range resp.Output {
-        if output.OfOutputMessage != nil {
-            for _, content := range output.OfOutputMessage.Content {
-                if content.OfOutputText != nil {
-                    fmt.Println(content.OfOutputText.Text)
-                }
+        if output.OfOutputMessage == nil || output.OfOutputMessage.Content == nil {
+            continue
+        }
+        for _, content := range *output.OfOutputMessage.Content {
+            if content.OfOutputText != nil {
+                fmt.Println(content.OfOutputText.Text)
             }
         }
     }
@@ -80,23 +72,13 @@ func main() {
 
 ## Configuration
 
-### ServerConfig
+`hastekitgateway.Config` holds the gateway connection settings:
 
-The `ServerConfig` struct contains the gateway connection settings:
-
-- **Endpoint**: The base URL of your HasteKit LLM Gateway (e.g., `http://localhost:6060` or `https://your-gateway.com`)
-- **VirtualKey**: Your virtual key from the gateway (prefixed with `sk-hk-`)
-
-**Example:**
-
-```go
-client, err := hastekit.New(&hastekit.ClientOptions{
-    ServerConfig: hastekit.ServerConfig{
-        Endpoint:   "https://gateway.example.com",
-        VirtualKey: "sk-hk-P7MjwUHAuLbkb16W5z2j8YD-4BSXSg9gKhDiRYEBQ",
-    },
-})
-```
+| Field | Purpose |
+|---|---|
+| `Endpoint` | The base URL of your HasteKit LLM Gateway, such as `https://your-gateway.com` |
+| `VirtualKey` | Your virtual key from the gateway, which starts with `sk-hk-` |
+| `HttpClient` | Makes the requests; required |
 
 ### Getting Your Virtual Key
 
@@ -109,66 +91,14 @@ See the [Virtual Keys documentation](/gateway/llm/virtual-keys) for more details
 
 ## Making LLM Calls
 
-### Basic Example
+`Model` returns the same provider interface as a direct SDK client, so pass it to `AgentConfig.LLM` or call it yourself as above. Select a provider by changing the model ID:
 
 ```go
-// Make a request
-resp, err := model.NewResponses(
-    context.Background(),
-    &responses.Request{
-        Model: "OpenAI/gpt-4.1-mini",
-        Instructions: utils.Ptr("You are a helpful assistant."),
-        Input: responses.InputUnion{
-            OfString: utils.Ptr("Hello, how are you?"),
-        },
-    },
-)
+client := config.NewLLMClient()
 
-if err != nil {
-    log.Fatal(err)
-}
-
-// Process the response
-for _, output := range resp.Output {
-    if output.OfOutputMessage != nil {
-        for _, content := range output.OfOutputMessage.Content {
-            if content.OfOutputText != nil {
-                fmt.Println(content.OfOutputText.Text)
-            }
-        }
-    }
-}
-```
-
-### Supported Providers
-
-You can switch between providers by changing the `Model` field:
-
-```go
-// OpenAI
-resp, err := client.NewResponses(ctx, &responses.Request{
-    Model:    "OpenAI/gpt-4.1-mini",
-})
-
-// Anthropic
-resp, err := client.NewResponses(ctx, &responses.Request{
-    Model:    "Anthropic/claude-3-5-sonnet-20241022",
-})
-
-// Gemini
-resp, err := client.NewResponses(ctx, &responses.Request{
-    Model:    "Gemini/gemini-1.5-pro",
-})
-
-// xAI
-resp, err := client.NewResponses(ctx, &responses.Request{
-    Model:    "xAI/grok-beta",
-})
-
-// Ollama
-resp, err := client.NewResponses(ctx, &responses.Request{
-    Model:    "Ollama/llama2",
-})
+openAI := client.Model("OpenAI/gpt-4.1-mini")
+anthropic := client.Model("Anthropic/your-claude-model")
+gemini := client.Model("Gemini/your-gemini-model")
 ```
 
 **Note:** Make sure your virtual key has access to the providers and models you want to use. Configure this in the Virtual Keys page of the gateway dashboard.

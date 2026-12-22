@@ -17,9 +17,9 @@ Agents [built from config](/hastekit-sdk/agents/agents-from-config) take a diffe
 
 ## What crosses the boundary
 
-Prompt retrieval, history operations, model calls, tool execution, and skill/sub-agent listing execute through the runtime adapters. The runtimes wrap the agent's skill and MCP clients, so skill listings and reads, and MCP discovery and calls, run as activities or journaled steps; your stores need no runtime-specific code. Agent middleware runs inside the activity or step performing the operation. MCP calls resolve configuration and credentials on the worker.
+Prompt retrieval, history operations, model calls, tool execution, and skill listing execute through the runtime adapters. The runtimes wrap the agent's skill and MCP clients, so skill listings and reads, and MCP discovery and calls, run as activities or journaled steps; your stores need no runtime-specific code. Agent middleware runs inside the activity or step performing the operation. MCP calls resolve configuration and credentials on the worker.
 
-Background tasks have a separate wait lifecycle that can outlive the parent run. A paused async sub-agent remains pending while someone answers on its own thread. Model and tool completion timestamps are captured inside execution boundaries and retained with the result.
+Background tasks and async sub-agents have a separate wait lifecycle that can outlive the parent run. Model and tool completion timestamps are captured inside execution boundaries and retained with the result.
 
 ## Shared resources
 
@@ -31,4 +31,4 @@ A `StreamID` names an observation channel; it is distinct from a workflow execut
 
 An activity or step can repeat if it failed or its completion was not recorded. Use stable external job IDs and idempotent writes for side effects. A provider retry policy does not cover arbitrary tool operations. See [retries and timeouts](/hastekit-sdk/agents/retries).
 
-Version incompatible workflow/activity changes and keep old implementations available for in-flight work. Changes to persisted message formats and activity arguments require a migration strategy; see [migration notes](/hastekit-sdk/migration).
+Version incompatible workflow/activity changes and keep old implementations available for in-flight work. SDK upgrades can change activity arguments too: let running workflows finish on the old version before you deploy the new one. Changes to persisted message formats and activity arguments require a migration strategy; see [migration notes](/hastekit-sdk/migration).

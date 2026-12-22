@@ -29,4 +29,10 @@ Reasoning items are separate from assistant text. A provider may return a summar
 
 When manually continuing a conversation, preserve returned reasoning items using the typed message conversion. Request `IncludableReasoningEncryptedContent` only for providers that support it. Do not turn encrypted continuation content into user-visible text.
 
+## Switch providers within a conversation
+
+Reasoning is tagged with the provider that produced it, so a thread can move to another provider. Models of the same provider get the reasoning unchanged. Another provider gets only its text, since signatures and encrypted content work only where they were made, and reasoning without text is dropped. Gemini receives that text as a thought; Anthropic, Bedrock, and OpenAI receive it as assistant text in `<thinking>` tags.
+
+## Control cost
+
 Higher effort can increase latency and token consumption. Bound total output and request lifetime separately, and inspect provider-reported usage when available.

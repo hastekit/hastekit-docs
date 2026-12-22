@@ -26,7 +26,7 @@ Close the history after all agents and requests using it finish. Agents do not c
 
 ## Continue a thread
 
-Send each new turn with the same namespace and `ThreadID`. You do not need to resend previous messages: the history manager loads them. Omitting `PreviousRunID` follows the thread's current history; setting it chooses the earlier run from which to continue. Use a paused result's run ID when explicitly resuming that branch.
+Send each new turn with the same principal namespace and `ThreadID`. You do not need to resend previous messages: the history manager loads them. Omitting `PreviousRunID` follows the thread's current history; setting it chooses the earlier run from which to continue. Use a paused result's run ID when explicitly resuming that branch.
 
 Choose thread IDs in your application before invoking the agent. A new ID starts another thread. Reusing a run ID is not a general HTTP idempotency mechanism: saves append increments to a run, and side effects need their own idempotency design.
 
@@ -38,7 +38,7 @@ With `manager` as your `*history.CommonConversationManager`:
 
 ```go
 page, err := history.LoadTranscriptPage(ctx, manager.ConversationPersistenceAdapter,
-    "tenant-123", "thread-42", history.TranscriptPageOptions{Limit: 50})
+    agents.Principal{Namespace: "tenant-123"}, "thread-42", history.TranscriptPageOptions{Limit: 50})
 if err != nil { return err }
 for _, row := range page.Rows { fmt.Println(row.RunID) }
 next := page.NextBeforeRunID
@@ -57,7 +57,7 @@ Implement `history.ConversationPersistenceAdapter`, then construct `history.NewC
 | `history.TranscriptReader` | Full transcript reads independent of model context |
 | `history.TranscriptPageReader` | Bounded backend pagination |
 
-Without native pagination, the helper loads a transcript and slices it in memory. Database implementations should use a bounded query ordered by insertion, not lexical run ID. Enforce namespace boundaries and run-ID uniqueness atomically in storage. Persist metadata and tool state as well as message text; approval and continuation depend on them.
+Without native pagination, the helper loads a transcript and slices it in memory. Database implementations should use a bounded query ordered by insertion, not lexical run ID. Enforce namespace boundaries and run-ID uniqueness atomically in storage. Persist run metadata as well as message text: it holds the thread's application state and run state, which approval and continuation depend on. `ForwardedProps` are not saved.
 
 ## Message attribution
 
@@ -65,19 +65,28 @@ The incoming `history.Message` bundle can carry sender information. `history.Wit
 
 ## Groups, parents, and visibility
 
-`Input.GroupID` assigns a new conversation to a group; empty means `default`. `ParentThreadID` identifies the thread that spawned it, and `Hidden` marks an internal thread. Continuations and forks preserve stored attributes. Sub-agent threads are hidden, parented to the caller, and normally grouped under its thread ID. Routine occurrences use the routine ID as their group.
+`Input.GroupID` assigns a new conversation to a group; empty means `default`. `ParentThreadID` identifies the thread that spawned it, and `Hidden` marks an internal thread. Continuations and forks preserve stored attributes. Sub-agent threads are hidden, parented to the calling thread, and in its group. Routine occurrences use the routine ID as their group.
 
-`ThreadLister.ListThreads(ctx, namespace, groupID)` returns thread metadata, including these attributes. AG-UI omits hidden threads unless `include_hidden=true`; this visibility flag is a presentation filter, not an authorization boundary.
+`ThreadLister.ListThreads(ctx, principal, groupID)` returns thread metadata, including these attributes. AG-UI omits hidden threads unless `include_hidden=true`; this visibility flag is a presentation filter, not an authorization boundary.
 
-Custom persistence implements the current save signature:
+Custom persistence receives who each operation acts for. Partition rows by `who.Namespace`:
 
 ```go
-SaveMessages(ctx context.Context, namespace, groupID, parentThreadID string,
+LoadMessages(ctx context.Context, who principal.Principal,
+    threadID, previousRunID string) ([]history.ConversationMessage, error)
+SaveMessages(ctx context.Context, who principal.Principal, groupID, parentThreadID string,
     hidden bool, runID, previousRunID, threadID, conversationID string,
     messages []history.Message, meta map[string]any) error
+SaveSummary(ctx context.Context, who principal.Principal, summary history.Summary) error
 ```
 
+`principal` is `pkg/principal`; `agents.Principal` is the same type.
+
 Assign attributes on creation and preserve them on incremental saves, continuations, and forks. Append supplied messages to an existing run; replace non-nil metadata even when there are no new messages. Preserve its thread, conversation, and creation time. This incremental contract supports opening-turn persistence and later state transitions.
+
+## Which model answered
+
+`Message.Generation` records the provider and model that produced a message, after any routing or fallback, with the response ID, that call's token usage, and the [routing](/hastekit-sdk/agents/retries#route-each-run-to-a-model) decision. A reply that middleware gave without calling a model has none. AG-UI history exposes `metadata.provider` and `metadata.model`.
 
 ## Message timestamps
 

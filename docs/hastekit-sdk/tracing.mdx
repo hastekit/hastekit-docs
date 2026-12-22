@@ -31,9 +31,21 @@ The convenience helper currently creates `traces.txt` in the working directory a
 
 `NewProvider` accepts any OpenTelemetry SDK `trace.SpanExporter`, including one connected to your OTLP collector. Configure authentication and TLS on that exporter. Set the provider up on both HTTP/caller and durable-worker processes; each process exports its own spans.
 
-When adding provider middleware for retry/fallback, place tracing where you want attempts measured. The agent-level middleware and provider-level middleware are separate APIs and can produce different span boundaries.
+`hastekit.NewLLMClient` traces provider calls by default. Its tracing middleware is innermost, so each retry and fallback attempt gets its own span. To measure elsewhere in the chain, place `middleware.NewTracing()` from `pkg/gateway/middleware` yourself; it is not added twice. The agent-level middleware and provider-level middleware are separate APIs and can produce different span boundaries.
+
+## Structured logs
+
+Runs also log through `log/slog`. A record at the end of each run gives its status, duration, and token usage, including cached and cache-write tokens. Wrap your handler with `logattrs.Handler` from `pkg/logattrs` so that every record logged with a run's context, your tools' included, carries `run_id`, `agent`, `thread_id`, and `conversation_id`:
+
+```go
+slog.SetDefault(slog.New(logattrs.Handler(slog.NewJSONHandler(os.Stdout, nil))))
+```
+
+The namespace is left out, since it can name a user.
 
 ## Run correlation and data handling
+
+Spans carry the run's principal as `principal.id`, `principal.namespace`, and `principal.<attribute>`, so you can filter traces by user or tenant.
 
 Run lifecycle events carry trace identity for correlation. Retain run, thread, namespace, and trace identifiers in application logs without assuming a stream ID and run ID are interchangeable.
 

@@ -13,7 +13,14 @@ Enable `prompts.ResolveDeferredTools`, or the standard resolver chain, on the sy
 
 ## Execution behavior
 
-The model discovers relevant tools, obtains their full schemas, and calls them normally. Deferral is not background execution, lazy authentication, or an access-control boundary. The application still configures the tools and connectors, and MCP discovery may still contact the server.
+The model discovers relevant tools, obtains their full schemas, and calls them normally. It searches in one of two ways:
+
+| Query | Result |
+|---|---|
+| `select:search_issues,list_projects` | Exactly the named tools |
+| `search:open issues` | The best matches, ranked over tool names, descriptions, and parameters |
+
+Clear names and descriptions therefore decide what a keyword search finds. Tools activated in one run stay active in the thread's later runs. Deferral is not background execution, lazy authentication, or an access-control boundary. The application still configures the tools and connectors, and MCP discovery may still contact the server.
 
 Use it for large tool catalogs where most runs need only a subset. Keep a small, frequently used tool set visible directly. Do not defer a tool merely to hide a sensitive capability: filter it out or enforce authorization in middleware instead.
 

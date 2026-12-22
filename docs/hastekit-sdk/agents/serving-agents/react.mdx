@@ -55,6 +55,8 @@ This renders text only. Add rendering for tool calls, tool results, reasoning, a
 | `loadOlderMessages`, `hasOlderMessages` | History pagination |
 | `stop`, `isStopping` | Server stop requests |
 | `isCompacting` | Context summarization indicator |
+| `backgroundTasks` | Tasks still in flight, such as async sub-agents, across runs and reloads |
+| `connect({ waitForRun })` | Join the current run in place, keeping the transcript on screen |
 | `clientTools` | Browser-executed tools |
 | `skills`, `setSkillEnabled` | The agent's skills; turn optional ones off for later runs |
 | `mcpServers`, `setMCPServerEnabled` | MCP server selection; `mcpConnectUrl(name)` starts OAuth |
@@ -93,6 +95,15 @@ Use `fetchThreadMessages(connection, threadId)` and `initialMessages` when openi
 
 `HastekitAgent.steer(content)` sends a message to an active run. `watchRuns` observes thread lifecycle events, and `joinIfIdle()` lets the client join a newly started run. Skill and MCP selections use `{ disable: string[] }`.
 
-Async child tasks can expose their own pending interrupts through `page.run.backgroundTasks`. Resume using that task's `agentName` and `agentThreadId`; the decision belongs to the child conversation.
+In the headless package, follow an entry of `chat.backgroundTasks` with `useBackgroundTask`:
 
-For schedules, the headless package provides `useRoutines` and `useRoutineThreads`. Enable `agui.WithRoutines` on the server; see [Routines](/hastekit-sdk/routines).
+```tsx
+const activity = useBackgroundTask(
+  open ? { agent: "assistant", transport, threadId, task } : null,
+);
+// activity.messages, activity.progress, activity.isRunning, activity.error
+```
+
+A sub-agent's task has an `agentThreadId`, and `messages` is its live transcript. Any other task reports through `progress`. `followBackgroundTask(options, onChange)` does the same outside React and returns a function that stops following.
+
+For schedules, the headless package provides `useRoutines` and `useRoutineThreads`; `routines.stop(id)` stops a running occurrence. Enable `agui.WithRoutines` on the server; see [Routines](/hastekit-sdk/routines).

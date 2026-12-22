@@ -9,7 +9,7 @@ Embed `agents.NoopMiddleware`, override the operations you need, and register th
 
 ## Wrap a tool call
 
-This complete middleware refuses a destructive tool when the application has not allowed it in the run context:
+This complete middleware refuses a destructive tool when the application has not allowed it for the run:
 
 ```go
 package policy
@@ -23,7 +23,7 @@ type ToolPolicy struct { agents.NoopMiddleware }
 
 func (ToolPolicy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
     return func(ctx context.Context, tool *agents.BaseTool, call *agents.ToolCall) (*agents.ToolCallResponse, error) {
-        allowed, _ := call.RunContext["allow_destructive"].(bool)
+        allowed, _ := call.ForwardedProps["allow_destructive"].(bool)
         if tool.Annotations.IsDeclaredDestructive() && !allowed {
             return agents.ToolCallResult(call, "This operation is not permitted for this run."), nil
         }
@@ -32,7 +32,7 @@ func (ToolPolicy) WrapToolCall(next agents.ToolCallFunc) agents.ToolCallFunc {
 }
 ```
 
-Set `Middlewares: []agents.Middleware{policy.ToolPolicy{}}` when constructing the agent. Derive permission values from authenticated application state, not model-generated arguments.
+Set `Middlewares: []agents.Middleware{policy.ToolPolicy{}}` when constructing the agent. `call.Principal` says who the run acts for, and `call.ForwardedProps` and `call.AppState` carry application data. Derive permission values from authenticated application state, not model-generated arguments or values a browser sent unchecked.
 
 The descriptor is plain data, including the schema, metadata, and annotations; the actual tool may run in another process. `IsDeclaredDestructive` only matches an explicit declaration. For a conservative policy, use `IsDestructive`, whose unset default is true. Annotations are hints, not proof that a tool is safe.
 
@@ -43,6 +43,28 @@ The descriptor is plain data, including the schema, metadata, and annotations; t
 - Return `next`'s error unchanged to preserve tool-error handling. A tool's own error is reported to the model rather than reclassified as a middleware failure.
 
 Use `ToolCallResult` when creating an answer so the call and result IDs remain paired. Do not mutate shared descriptors or returned response objects in place.
+
+## Wrap a model call
+
+`WrapModelCall` receives an `*agents.ModelCall` beside the request: the agent, thread, run, and principal, the loop iteration, the current context size, usage so far, and a `Purpose` that is empty for the loop's own calls. Return `agents.ModelCallText` to answer in the model's place:
+
+```go
+type Quota struct {
+    agents.NoopMiddleware
+    Allowed func(context.Context, agents.Principal) (bool, error)
+}
+
+func (q Quota) WrapModelCall(next agents.ModelCallFunc) agents.ModelCallFunc {
+    return func(ctx context.Context, call *agents.ModelCall, request *responses.Request) (*responses.Response, error) {
+        ok, err := q.Allowed(ctx, call.Principal)
+        if err != nil { return nil, err }
+        if !ok { return agents.ModelCallText("You have reached today's limit."), nil }
+        return next(ctx, call, request)
+    }
+}
+```
+
+`responses` is `pkg/gateway/llm/responses`. This wraps the loop's calls and `agent.CallModel`. History summaries use the summarizer's own model and do not pass through it; to cover those too, decline the request in [provider middleware](/hastekit-sdk/multiple-keys#decline-a-request).
 
 ## Available wrappers
 
@@ -65,6 +87,6 @@ Under Temporal and Restate, middleware runs **inside** the activity or durable s
 
 ## Built-in middleware
 
-`pkg/agents/middleware` includes retry/fallback policies, attachment handling, and tool response limits. See [retries and timeouts](/hastekit-sdk/agents/retries), [attachments](/hastekit-sdk/agents/attachments), and [tool output limits](/hastekit-sdk/agents/tools/tool-output).
+`pkg/agents/middleware` includes retry/fallback policies, [model routing](/hastekit-sdk/agents/retries#route-each-run-to-a-model), attachment handling, and tool response limits. See [retries and timeouts](/hastekit-sdk/agents/retries), [attachments](/hastekit-sdk/agents/attachments), and [tool output limits](/hastekit-sdk/agents/tools/tool-output).
 
 Stop and timestamp middleware are installed at built-in execution boundaries. Completion timestamps are saved on response metadata and become stored message timestamps. Custom durable adapters must arrange for side effects and time reads to happen inside their recorded steps.

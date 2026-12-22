@@ -50,7 +50,7 @@ registry, err := agentconfig.NewRegistry(builder, builtIns, userAgents)
 if err != nil { return err }
 return web.Serve(":8080", registry,
     agui.WithAgentConfigs(),
-    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithPrincipalResolver(authenticatedPrincipal),
 )
 ```
 
@@ -69,7 +69,7 @@ return web.Serve(":8080", registry,
   "skills": ["release-review"],
   "mcp": {"github": {"include": ["get_issue"]}},
   "handoffs": [{"name": "concierge", "description": "General questions."}],
-  "sub_agents": [{"name": "researcher"}]
+  "sub_agents": [{"name": "researcher", "async": true}, {"name": "timekeeper"}]
 }
 ```
 
@@ -86,7 +86,16 @@ return web.Serve(":8080", registry,
 
 An agent has only the skills and MCP servers it picks, and each pick is always on: a run cannot turn it off. A skill name no store lists is ignored, since skills come and go at run time. MCP picks go through `client.Only`, so they share the client's credentials and caches.
 
-A built-in hands off only among built-ins; a namespace's agent reaches built-ins and the namespace's own. A sub-agent runs in the caller's namespace in a conversation of its own, under the `sub-agent` history group, so it never shows among the user's chats. It does not see the caller's conversation: the model tells it what it needs. Its `context_mode` keeps one conversation per caller thread by default.
+A built-in hands off only among built-ins; a namespace's agent reaches built-ins and the namespace's own. A sub-agent runs for the caller's principal on a hidden thread of its own, parented to the calling thread and in its group, so it never shows among the user's chats. It can use the caller's attachments but does not see the caller's messages: the model tells it what it needs.
+
+| `sub_agents` field | Meaning |
+|---|---|
+| `name` | The agent to call; the tool takes its name, with unsupported characters replaced by underscores |
+| `description` | When to call it; empty uses the sub-agent's own description |
+| `context_mode` | `Isolated` keeps one conversation per caller thread and is the default; `None` starts afresh unless the model passes back a thread ID |
+| `async` | Answer the call at once and deliver the sub-agent's answer when it is done |
+
+An agent may list itself, as `timekeeper` does above, to hand a self-contained task to a fresh copy. That defaults to `None`, and only top-level runs are offered the tool, so copies cannot spawn copies. See [sub-agents](/hastekit-sdk/agents/multi-agents/sub-agents).
 
 ## Manage configs over HTTP
 
@@ -105,7 +114,7 @@ Writes are checked before they are stored: a model off the allowlist or a tool o
 
 The embedded UI's **Agents** sidebar entry, and **New or edit agents…** in the agent menu, open an editor over these routes: pick a model, tools, skills, MCP servers, and handoffs from what the server offers, then chat with the new agent.
 
-For a standalone API, use `agentconfig.NewHandler(store, agentconfig.WithNamespaceResolver(resolve), agentconfig.WithValidator(registry.Validate), agentconfig.WithChoices(registry.Choices))`. Without a resolver it denies every request.
+For a standalone API, use `agentconfig.NewHandler(store, agentconfig.WithPrincipalResolver(resolve), agentconfig.WithValidator(registry.Validate), agentconfig.WithChoices(registry.Choices))`. Without a resolver it denies every request.
 
 ## Durable runs
 

@@ -1,0 +1,54 @@
+---
+title: "Decisions"
+description: "Ask a decision model typed questions and get probabilities, choices, and scores instead of text."
+---
+
+A decision model answers questions about an input with typed values. Use one to classify, route, moderate, or grade when your code needs a number or a label rather than prose to parse.
+
+With `client` configured for OpenAI, import `pkg/gateway/llm/decisions`, `pkg/gateway/llm/responses`, and `pkg/utils`:
+
+```go
+model := client.Model("OpenAI/gpt-6-luna")
+response, err := model.NewDecision(ctx, &decisions.Request{
+    Input: responses.InputUnion{OfString: utils.Ptr("My order never arrived and I want my money back.")},
+    Questions: []decisions.Question{
+        decisions.Predicate("refund", "The customer is asking for a refund."),
+        decisions.ChoiceOf("team", "Which team should handle this?",
+            decisions.Choice{Value: "billing", Description: "Payments, refunds, and invoices"},
+            decisions.Choice{Value: "shipping", Description: "Delivery and tracking"},
+        ),
+        decisions.ScoreOf("urgency", "How urgent is this?",
+            decisions.Level{Label: "low"},
+            decisions.Level{Label: "medium"},
+            decisions.Level{Label: "high"},
+        ),
+    },
+})
+if err != nil { return err }
+if refund, ok := response.Answer("refund"); ok && refund.Type == decisions.AnswerPredicate {
+    fmt.Println(refund.Probability)
+}
+```
+
+`Input` is text or a conversation as Responses items. One request can ask several questions about it, each with a unique name.
+
+## Question types
+
+| Builder | Asks | Read from the answer |
+|---|---|---|
+| `Predicate` | How likely a statement is to be true | `Probability`, from 0 to 1 |
+| `ChoiceOf` | Which value fits best | `Choice`, `ChoiceProbabilities`, `Confidence` |
+| `ScoreOf` | Where the input falls on a scale, lowest level first | `Score`, `LevelProbabilities`, `Confidence` |
+
+A level's score is its index, and `Score` is the probability-weighted mean, so it can fall between levels. Check `Answer.Type` before reading a value: `decisions.AnswerRefusal` means the model declined that question, while the other answers still stand.
+
+Choose thresholds by testing on your own examples. A probability of 0.7 from one model need not mean the same from another.
+
+## Supported models
+
+| Provider | Example model |
+|---|---|
+| OpenAI | `OpenAI/gpt-6-luna` |
+| TypeSafe (`hastekit.ProviderTypeSafe`) | `TypeSafe/jev-latest`; text input only, no images |
+
+Other providers return an error, because a text model cannot stand in for a decision model. To pick an agent's model with a decision, use the [router middleware](/hastekit-sdk/agents/retries#route-each-run-to-a-model).

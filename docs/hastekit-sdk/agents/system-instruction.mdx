@@ -1,11 +1,11 @@
 ---
-title: "Prompts and run context"
+title: "Prompts and templates"
 description: "Build static or resolved prompts and keep application data explicit."
 ---
 
 `AgentConfig.Instruction` accepts an `agents.SystemPromptProvider`. For a static instruction, use `hastekit.NewPrompt("...")`.
 
-A prompt created without resolvers is used exactly as written. Templates, skill descriptions, handoff guidance, sub-agent descriptions, and connector status are not appended automatically.
+A prompt created without resolvers is used exactly as written. Templates, skill descriptions, handoff guidance, and connector status are not appended automatically.
 
 ## Enable the standard resolvers
 
@@ -13,12 +13,20 @@ Import `github.com/hastekit/agent-sdk-go/pkg/agents/prompts` and configure:
 
 ```go
 instruction := hastekit.NewPrompt(
-    "Help {{name}} investigate this incident.",
+    "Help {{ForwardedProps.name}} investigate this incident.",
     prompts.WithResolver(prompts.DefaultResolvers()...),
 )
 ```
 
-Supply the matching value in `Input.RunContext`, for example `map[string]any{"name": "Sam"}`. The template resolver operates on the run context. Treat instructions and their template structure as application configuration; do not splice untrusted text into a system instruction as executable template syntax.
+Supply the matching value in `Input.ForwardedProps`, for example `map[string]any{"name": "Sam"}`. Templates read three sources:
+
+| Template | Value |
+|---|---|
+| `{{ForwardedProps.key}}` | `Input.ForwardedProps`, for this run only |
+| `{{AppState.key}}` | The thread's saved application state |
+| `{{Context.key}}` | The turn context item whose description is `key` |
+
+`Input.Context` already reaches the model with the user's message, so a prompt needs `{{Context.key}}` only to place a value in the instructions themselves. Values that change every turn are better left there: a system prompt that stays the same keeps the provider's prompt cache. Treat instructions and their template structure as application configuration; do not splice untrusted text into a system instruction as executable template syntax.
 
 The standard chain runs in this order:
 
@@ -26,8 +34,9 @@ The standard chain runs in this order:
 2. `ResolveHandoffs`: describe available handoffs.
 3. `ResolveDeferredTools`: explain tools available through discovery.
 4. `ResolveConnectors`: report MCP connector availability.
-5. `ResolveSubAgents`: describe the available delegation targets.
-6. `ResolveTemplate`: substitute run-context values in the assembled prompt.
+5. `ResolveTemplate`: substitute template values in the assembled prompt.
+
+Sub-agents are ordinary tools, so the model learns of them from their tool names and descriptions.
 
 `prompts.WithResolver` appends to the chain. You can select individual resolvers or add one after the defaults. Omitting a resolver is appropriate only when your prompt already supplies the corresponding guidance.
 

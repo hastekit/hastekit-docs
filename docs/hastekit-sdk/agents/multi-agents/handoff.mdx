@@ -3,7 +3,7 @@ title: "Agent handoffs"
 description: "Transfer control to a specialist within the current conversation."
 ---
 
-A handoff changes which agent executes the current run. The specialist works in the same conversation/run context rather than returning an ordinary tool result to a parent.
+A handoff changes which agent executes the current run. The specialist works in the same conversation, for the same principal, rather than returning an ordinary tool result to a parent.
 
 ## Configure a handoff
 
@@ -25,4 +25,4 @@ Keep tool authorization consistent across the agents that can own a conversation
 
 ## Choose the right composition
 
-Use a handoff for a support conversation that moves from a general router to a billing specialist. Use an [agent tool](/hastekit-sdk/agents/tools/agent-as-a-tool) when a parent asks a specialist a question and then incorporates its answer. Use an explicit [workflow](/hastekit-sdk/workflows/introduction) when routing must follow application-defined conditions rather than model decisions.
+Use a handoff for a support conversation that moves from a general router to a billing specialist. Use an [sub-agent](/hastekit-sdk/agents/multi-agents/sub-agents) when a parent asks a specialist a question and then incorporates its answer. Use an explicit [workflow](/hastekit-sdk/workflows/introduction) when routing must follow application-defined conditions rather than model decisions.

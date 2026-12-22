@@ -43,11 +43,11 @@ Add `sandboxTools` to `AgentConfig.Tools`. The second argument is a configured *
 
 ## State and commands
 
-`sandbox.Acquire` reconnects using the reference saved under `sandbox.StateKey` in run state, or creates a resource when no reference exists. Tools return state updates that later calls and persisted turns reuse. Approval and middleware run before provisioning.
+`sandbox.Acquire` reconnects using the reference saved under `sandbox.StateKey` in the thread's run state (`RunState.ToolState`), or creates a resource when no reference exists. Tools return state updates that later calls and persisted turns reuse. Approval and middleware run before provisioning.
 
 The bash tool executes `bash -c` with the supplied `code`. Use its `workdir` argument for a working directory; `cd` affects only that invocation. Nonzero exit codes are command results, not transport errors.
 
-Separate threads do not automatically share compute, even when they share a session. Concurrent runs of the same session are unsupported. A corrupt reference, scope mismatch, or missing saved resource fails rather than silently provisioning a replacement. Changing creation settings does not reconfigure an existing environment.
+A sandbox belongs to a namespace, conversation, and profile. A sub-agent's thread shares its caller's conversation, but not its saved reference. With Docker and Kubernetes, a self-spawned copy reconnects to the same resource, while a sub-agent with another name fails with `sandbox.ErrConflict`, because the agent's name is part of the creation settings that must match. Concurrent runs of one conversation against its sandbox are unsupported. A corrupt reference, scope mismatch, or missing saved resource fails rather than silently provisioning a replacement. Changing creation settings does not reconfigure an existing environment.
 
 ## Lifecycle
 

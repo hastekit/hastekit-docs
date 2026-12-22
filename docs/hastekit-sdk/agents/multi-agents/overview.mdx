@@ -7,13 +7,14 @@ Compose agents when a task benefits from different instructions, models, or tool
 
 | Pattern | Execution | Conversation ownership |
 |---|---|---|
-| [Sub-agent client](/hastekit-sdk/agents/multi-agents/sub-agents) | Model chooses a named agent and sync/async mode | Parent keeps its thread; child has a separate thread |
-| [Agent as a tool](/hastekit-sdk/agents/tools/agent-as-a-tool) | Application fixes the child and whether to wait | Child answer becomes a parent tool result or background delivery |
+| [Sub-agent](/hastekit-sdk/agents/multi-agents/sub-agents) | The caller waits for the answer, or continues and gets it later | Caller keeps its thread; sub-agent has a hidden thread |
+| [Self-spawn](/hastekit-sdk/agents/multi-agents/sub-agents#let-an-agent-spawn-itself) | The agent hands a task to a fresh copy of itself | Same as a sub-agent |
+| [Remote agent](/hastekit-sdk/agents/multi-agents/remote-agents) | Another service does the work over A2A | Remote side keeps its own conversation |
 | [Handoff](/hastekit-sdk/agents/multi-agents/handoff) | Specialist takes over the current run | Same conversation and run state |
 | [Workflow](/hastekit-sdk/workflows/introduction) | Application defines the graph | Graph determines order, branches, and pauses |
 
-Use a sub-agent for a self-contained research or analysis request. Send all necessary context in its message: sharing a session for attachments does not share the parent's transcript. Use a handoff when a specialist should continue speaking directly to the user with the conversation's existing state.
+Use a sub-agent for a self-contained research or analysis request. Send all necessary context in its message: it can read the caller's attachments but not its transcript. Use a handoff when a specialist should continue speaking directly to the user with the conversation's existing state.
 
-An agent's `Description` tells a delegating agent what it does. Its `Instruction` controls how it behaves. Give each child the tools and credentials appropriate to its job. Delegation adds model calls and can recurse when agents can call themselves or each other; bound that work through application policy, deadlines, and the allowed catalog.
+The tool's name and description tell the calling model what a sub-agent does. The sub-agent's `Instruction` controls how it behaves. Give each agent the tools and credentials appropriate to its job. Delegation adds model calls and can recurse when agents can call each other; bound that work through application policy, deadlines, and `tools.TopLevelOnly`.
 
-For local execution, register agents in `hastekit.NewRegistry()`. For durable execution, construct every participating agent with its runtime before starting workers. A registry supplies lookup; runtime registration supplies the worker implementation.
+For durable execution, construct every participating agent with its runtime before starting workers. Register agents in `hastekit.NewRegistry()` to serve them over HTTP or run them on a schedule; a sub-agent needs no registration to be called as a tool.

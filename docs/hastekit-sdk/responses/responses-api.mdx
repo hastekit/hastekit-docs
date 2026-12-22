@@ -10,8 +10,9 @@ A model returned by `client.Model` implements `llm.Provider`. The SDK translates
 | `NewResponses` | `llm/responses` | Complete response |
 | `NewStreamingResponses` | `llm/responses` | Channel of response chunks |
 | `NewEmbedding` | `llm/embeddings` | Embedding vectors |
+| `NewDecision` | `llm/decisions` | Typed answers with probabilities |
 | `NewSpeech` / `NewStreamingSpeech` | `llm/speech` | Audio or audio chunks |
-| `NewTranscription` | `llm/transcription` | Text and optional timestamps |
+| `NewTranscription` | `llm/transcription` | Text and optional timing |
 | `NewImageGeneration` / `NewImageEdit` | Corresponding image package | Images |
 | `NewChatCompletion` / `NewStreamingChatCompletion` | `llm/chat_completion` | Chat-completion response shape |
 

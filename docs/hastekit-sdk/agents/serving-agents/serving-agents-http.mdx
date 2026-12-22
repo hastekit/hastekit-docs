@@ -3,7 +3,7 @@ title: "SDK event-stream HTTP handler"
 description: "Serve SDK-native response events through a small HTTP adapter."
 ---
 
-`hastekit.NewHTTPHandler` accepts SDK `AgentInput` JSON and emits SDK response chunks as server-sent events. Use [AG-UI](/hastekit-sdk/agents/serving-agents/serving-agents-agui) for the embedded UI, thread APIs, namespace resolution, and reconnect support.
+`hastekit.NewHTTPHandler` accepts SDK `AgentInput` JSON and emits SDK response chunks as server-sent events. Use [AG-UI](/hastekit-sdk/agents/serving-agents/serving-agents-agui) for the embedded UI, thread APIs, and reconnect support.
 
 ## Register and mount
 
@@ -12,13 +12,14 @@ Given an initialized `agent` and `mux`:
 ```go
 registry := hastekit.NewRegistry()
 if err := registry.Register(agent); err != nil { return err }
-mux.Handle("POST /agent", hastekit.NewHTTPHandler(registry))
+mux.Handle("POST /agent", hastekit.NewHTTPHandler(registry,
+    hastekit.WithHTTPPrincipalResolver(authenticatedPrincipal)))
 ```
 
-The method restriction is on your mux. The handler selects the agent from the `agent` query parameter:
+`authenticatedPrincipal` is your `func(*http.Request) (agents.Principal, error)`. The method restriction is on your mux. The handler selects the agent from the `agent` query parameter:
 
 ```sh
-curl -N http://localhost:8080/agent?agent=assistant   -H 'Content-Type: application/json'   -d '{"namespace":"default","thread_id":"thread-1","messages":{"messages":[{"role":"user","content":"Hello"}]}}'
+curl -N http://localhost:8080/agent?agent=assistant   -H 'Content-Type: application/json'   -d '{"thread_id":"thread-1","messages":{"messages":[{"role":"user","content":"Hello"}]}}'
 ```
 
 `messages` is a message bundle containing an inner message list. This body is not the AG-UI `RunAgentInput` shape.
@@ -31,6 +32,6 @@ The adapter uses detached `agent.Execute` execution. Losing the HTTP connection 
 
 ## Application boundary
 
-Wrap this handler with authentication, authorization, request-body limits, and appropriate server timeouts. In particular, the SDK-native input accepts namespace and run-context fields: a public caller must not be allowed to choose privileged values unchecked. This minimal handler does not implement the AG-UI namespace resolver.
+Wrap this handler with authentication, authorization, request-body limits, and appropriate server timeouts. A principal in the request body is ignored: runs act for the one the resolver names, and without a resolver they act for nobody, in the `default` namespace. Other input fields, such as `forwarded_props`, `app_state`, and `context`, come from the caller, so do not base permissions on them.
 
 Registry names are unique within one registry. Registration does not start an HTTP server or durable worker, and does not make the agent discoverable in other processes.

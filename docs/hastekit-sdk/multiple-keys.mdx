@@ -1,6 +1,6 @@
 ---
 title: "Providers, keys, and retries"
-description: "Configure direct provider access and explicit resilience policies."
+description: "Configure direct provider access, resilience policies, and per-tenant credentials."
 ---
 
 `hastekit.NewLLMClient` takes provider configuration and optional provider middleware. A bound model uses a `Provider/model` identifier, such as `OpenAI/gpt-4.1-mini`. Construct clients and bound models at startup and reuse them.
@@ -23,7 +23,7 @@ _ = model
 
 Multiple keys are selected randomly in proportion to their weights. Use non-negative weights. When all weights are zero, selection is uniform. Selection alone does not guarantee quota enforcement, health checking, or failover; do not treat `RateLimits`, `Enabled`, or `IsDefault` fields as an enforcement policy in the direct SDK configuration store.
 
-`ProviderConfig.BaseURL` and `CustomHeaders` customize provider routing. Use the exact provider name constants rather than guessing capitalization. The SDK has adapters for OpenAI, Anthropic, Gemini, Bedrock, xAI, OpenRouter, Ollama, DeepSeek, Moonshot, Z.ai, Sarvam, and ElevenLabs, but supported methods and model features differ.
+`ProviderConfig.BaseURL` and `CustomHeaders` customize provider routing. Use the exact provider name constants rather than guessing capitalization. The SDK has adapters for OpenAI, Anthropic, Gemini, Bedrock, xAI, OpenRouter, Ollama, DeepSeek, Moonshot, Z.ai, Sarvam, ElevenLabs, and TypeSafe (decision models only), but supported methods and model features differ.
 
 ## Configure retries and fallback
 
@@ -36,14 +36,56 @@ client := hastekit.NewLLMClient(providerConfigs, hastekit.WithMiddleware(
 ))
 ```
 
-Middleware is ordered outermost first. With fallback outside retry, each provider gets its retry budget before the chain moves to another target. Neither retries nor fallback are installed unless configured.
+Middleware is ordered outermost first. With fallback outside retry, each provider gets its retry budget before the chain moves to another target. Neither retries nor fallback are installed unless configured. Tracing is always on, innermost, so each attempt gets its own span.
+
+Retries cover timeouts, conflicts, rate limits, and server errors (408, 409, 425, 429, 500, 502, 503, and 504). Fallback does not try another model after a 400 or 422, since the request itself was refused.
 
 `RetryConfig.MaxAttempts` includes the initial call. Streaming retries/fallback can occur only before the caller receives its first chunk; once output has been delivered, a later failure ends that stream rather than mixing two attempts.
 
 A model inherits its client's middleware by default. Passing `WithMiddleware(...)` to `client.Model` replaces the whole chain for that model. `WithoutMiddleware()` removes the configurable chain. Bind such models once rather than rebuilding their internal configuration on every request.
 
-## Per-run configuration keys
+## Decline a request
 
-`gateway.WithProviderConfigKey` passes a key to a configured `ConfigStore`. A remote or custom store may use it for credential lookup, and the agent durable runtimes propagate it across execution boundaries.
+Middleware can refuse to send a request, for example when an account is out of budget. Return an `llm.DeclinedError` whose `Reply` is what the user should read:
 
-The direct in-memory store used by `hastekit.NewLLMClient` ignores that lookup key and selects from its configured keys. It does **not** implement virtual keys or pin a specific per-run credential through this context value. Use a suitable custom/remote configuration store, or separately configured clients, for tenant-specific credentials.
+```go
+type Budget struct {
+    Covered func(ctx context.Context, who principal.Principal) (bool, error)
+}
+
+func (b Budget) check(ctx context.Context, r *llm.Request) error {
+    ok, err := b.Covered(ctx, r.Principal)
+    if err != nil { return err }
+    if !ok { return &llm.DeclinedError{Reply: "This workspace has used its monthly budget."} }
+    return nil
+}
+
+func (b Budget) HandleRequest(next gateway.RequestHandler) gateway.RequestHandler {
+    return func(ctx context.Context, provider llm.ProviderName, key string, r *llm.Request) (*llm.Response, error) {
+        if err := b.check(ctx, r); err != nil { return nil, err }
+        return next(ctx, provider, key, r)
+    }
+}
+
+func (b Budget) HandleStreamingRequest(next gateway.StreamingRequestHandler) gateway.StreamingRequestHandler {
+    return func(ctx context.Context, provider llm.ProviderName, key string, r *llm.Request) (*llm.StreamingResponse, error) {
+        if err := b.check(ctx, r); err != nil { return nil, err }
+        return next(ctx, provider, key, r)
+    }
+}
+```
+
+Import `pkg/gateway`, `pkg/gateway/llm`, and `pkg/principal`, and pass the value to `hastekit.WithMiddleware`. A declined request is never retried or sent to a fallback. An agent answers its turn with the reply, a summary is skipped, and a direct call returns the error, which `llm.AsDeclined` recognizes.
+
+## Per-tenant credentials
+
+Requests an agent makes carry the run's principal. For a direct request, bind the model to a principal first:
+
+```go
+model := client.Model("OpenAI/gpt-4.1-mini")
+if bindable, ok := model.(llm.CallProvider); ok {
+    model = bindable.For(llm.Call{Principal: who})
+}
+```
+
+A custom `gateway.ConfigStore` receives that principal in `GetProviderConfig(ctx, who, providerName, key)` and can return the tenant's own keys. The in-memory store used by `hastekit.NewLLMClient` ignores it and selects from its configured keys, so use a custom store, or separately configured clients, for tenant-specific credentials.

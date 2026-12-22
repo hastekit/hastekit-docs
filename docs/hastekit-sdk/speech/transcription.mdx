@@ -26,7 +26,7 @@ fmt.Println(response.Text)
 
 `Language` is a language hint, `Prompt` guides vocabulary/style where supported, and `ResponseFormat` selects the requested response shape. `TimestampGranularities` can request `word` or `segment` timings on models that support them. These settings are not universal across providers.
 
-The response always has a `Text` field and may contain `Language`, `Duration`, `Words`, `Segments`, `Usage`, and provider-specific `Raw` data. Do not assume optional timing fields are present unless the requested format and model support them.
+The response always has a `Text` field and may contain `Language`, `Duration`, `Words`, `Segments`, `Usage`, and provider-specific `Raw` data. `Language` and `Duration` are pointers, nil when the provider does not report them. `Usage` is nil when the provider bills by audio length rather than tokens. Do not assume optional timing fields are present unless the requested format and model support them.
 
 ## Application handling
 

@@ -13,17 +13,17 @@ With `compiled` and a request `ctx`:
 state, err := compiled.Execute(ctx, &workflow.Input{
     RunContext: map[string]any{
         "input": map[string]any{"amount": 150},
-        "context": map[string]any{"account_id": "account-42"},
     },
-    Metadata: map[string]any{"namespace": "tenant-123"},
+    Principal: agents.Principal{ID: "user-7", Namespace: "tenant-123"},
+    ForwardedProps: map[string]any{"account_id": "account-42"},
 }, workflow.WithMaxSteps(100))
 if err != nil { return err }
 if state.Pause != nil { fmt.Println("Paused at", state.Pause.NodeID) }
 ```
 
-A missing workflow `RunID` is generated. `RunContext.input` is the conventional business input; `RunContext.context` holds application context forwarded to integrations. `Metadata` carries trusted identity such as namespace, thread, and session IDs.
+A missing workflow `RunID` is generated. `RunContext.input` is the conventional business input. `Principal` is who the run acts for, and its agent and MCP nodes act for the same. `ForwardedProps` and `AppState` are given to those nodes. `Metadata` can carry `thread_id` and `session_id`, the conversation agent nodes work in.
 
-The built-in integration nodes default namespace to `default` when absent. Your application remains responsible for deciding which namespace and credentials are permitted.
+The built-in integration nodes use the `default` namespace when the principal names none. Your application remains responsible for deciding which namespace and credentials are permitted.
 
 ## Inspect state
 

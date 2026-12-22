@@ -65,7 +65,7 @@ fmt.Println(report)
 if report.Failed() > 0 { return fmt.Errorf("agent evaluation failed") }
 ```
 
-Configure a `lookup_order` tool and known test data for this case. Each case gets a fresh thread in the `eval` namespace by default. Its turns share that thread. Text scoring uses the final turn's answer; tool trajectories cover every turn.
+Configure a `lookup_order` tool and known test data for this case. Each case gets a fresh thread in the `eval` namespace by default; set `Runner.Namespace` to change it. Its turns share that thread. Text scoring uses the final turn's answer; tool trajectories cover every turn.
 
 | Scorer | Measures |
 |---|---|

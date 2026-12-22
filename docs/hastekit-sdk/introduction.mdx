@@ -38,7 +38,7 @@ Add function tools when the agent needs to act, and reuse a thread ID when it ne
     Serve the embedded chat UI or build your own with React and CopilotKit.
   </Card>
   <Card title="A team of agents" icon="users" href="/hastekit-sdk/agents/multi-agents/overview">
-    Delegate independent work to sub-agents or hand the conversation to a specialist.
+    Delegate work to sub-agents, call agents in other services, or hand the conversation to a specialist.
   </Card>
   <Card title="Work that runs later" icon="clock" href="/hastekit-sdk/routines">
     Schedule one-time or recurring agent tasks and inspect their conversations.
@@ -56,11 +56,11 @@ Add function tools when the agent needs to act, and reuse a thread ID when it ne
 | Layer | Use it for | Start here |
 |---|---|---|
 | Agents | Model-directed tool use, conversation state, approvals, and delegation | [Agents](/hastekit-sdk/agents/simple-agent) |
-| Model APIs | Direct requests for text, structured data, images, embeddings, and audio | [Models and providers](/hastekit-sdk/models/overview) |
+| Model APIs | Direct requests for text, structured data, decisions, images, embeddings, and audio | [Models and providers](/hastekit-sdk/models/overview) |
 | Workflows | Application-defined routing and checkpoints | [Workflow overview](/hastekit-sdk/workflows/introduction) |
 
 ## Learn the core concepts
 
-Start with [prompts and run context](/hastekit-sdk/agents/system-instruction), [structured output](/hastekit-sdk/responses/structured-output), and [conversation history](/hastekit-sdk/agents/conversations/history). Add [middleware](/hastekit-sdk/agents/hooks) to customize execution and [evaluations](/hastekit-sdk/testing) to measure changes to models, instructions, and tools.
+Start with [prompts and templates](/hastekit-sdk/agents/system-instruction), [structured output](/hastekit-sdk/responses/structured-output), and [conversation history](/hastekit-sdk/agents/conversations/history). Add [middleware](/hastekit-sdk/agents/hooks) to customize execution and [evaluations](/hastekit-sdk/testing) to measure changes to models, instructions, and tools.
 
 These guides follow the current SDK APIs. Pin your module version and use matching documentation when upgrading. Complete programs include imports; shorter snippets name their prerequisites. Model IDs are examples—choose a model available to your account with the capabilities your application needs.

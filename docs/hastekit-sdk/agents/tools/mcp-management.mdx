@@ -32,7 +32,7 @@ client := mcpclient.NewClient(mcpclient.NewInlineStore(notes), mcpclient.WithCre
 
 // Give client to AgentConfig.MCPClient, then mount the same client and provider.
 handler := web.Handler(agents.StaticRegistry(registry),
-    agui.WithNamespaceResolver(authenticatedNamespace),
+    agui.WithPrincipalResolver(authenticatedPrincipal),
     agui.WithMCPClient(client, mcpclient.WithOAuth(provider)),
 )
 ```
@@ -70,7 +70,7 @@ Each listed connector reports `name`, `transport`, `alwaysOn`, `readOnly` (no na
 
 The handler never writes definitions. A host that lets users add servers keeps them in its own [store](/hastekit-sdk/agents/tools/mcp-tools#your-own-store) and serves its own write routes.
 
-A standalone handler is `mcpclient.NewHandler(client, mcpclient.WithNamespaceResolver(resolve), mcpclient.WithOAuth(provider))`; mount it with `http.StripPrefix`. Without a trusted namespace resolver it denies every request.
+A standalone handler is `mcpclient.NewHandler(client, mcpclient.WithPrincipalResolver(resolve), mcpclient.WithOAuth(provider))`; mount it with `http.StripPrefix`. Without a principal resolver it denies every request. Name the same principal here as in agent runs, so a store or credential provider sees the same scope when the user connects as when a run does.
 
 ## Apps that authenticate with headers
 
@@ -89,14 +89,14 @@ A server defined in code can carry a `CredentialsProvider` that supplies its cre
 ```go
 type platformTokens struct{ tokens *TokenService }
 
-func (p *platformTokens) Resolve(ctx context.Context, namespace string, server mcpclient.ServerConfig, _ map[string]any) (*mcpclient.Credential, error) {
-    source, err := p.tokens.ForUser(ctx, namespace, server.Endpoint) // an oauth2.TokenSource
+func (p *platformTokens) Resolve(ctx context.Context, who agents.Principal, server mcpclient.ServerConfig) (*mcpclient.Credential, error) {
+    source, err := p.tokens.ForUser(ctx, who.ID, server.Endpoint) // an oauth2.TokenSource
     if errors.Is(err, ErrNotSignedIn) {
         // The server reports itself not connected.
         return nil, agents.NewToolsetError(agents.ToolsetErrorAuth, err)
     }
     if err != nil { return nil, err }
-    return &mcpclient.Credential{Principal: namespace, TokenSource: source}, nil
+    return &mcpclient.Credential{Identity: who.ID, TokenSource: source}, nil
 }
 
 client := mcpclient.NewClient(mcpclient.NewInlineStore(
@@ -106,7 +106,7 @@ client := mcpclient.NewClient(mcpclient.NewInlineStore(
 ), mcpclient.WithCredentials(provider))
 ```
 
-The token source is asked for a token on every request, and pooled connections outlive the run that opened them, so it must renew its own tokens and never depend on the run's context. Give the server a token minted for it, never the user's own token. The field is never JSON, so only definitions given to `NewInlineStore` can carry one. A definition sets at most one of `Authorization`, `UseCredentials`, and `CredentialsProvider`, and needs an HTTP transport.
+`Identity` names the account the token belongs to, and keeps one account's connections and cached tools apart from another's. The token source is asked for a token on every request, and pooled connections outlive the run that opened them, so it must renew its own tokens and never depend on the run's context. Give the server a token minted for it, never the user's own token. The field is never JSON, so only definitions given to `NewInlineStore` can carry one. A definition sets at most one of `Authorization`, `UseCredentials`, and `CredentialsProvider`, and needs an HTTP transport.
 
 For a custom provider shared by several servers, implement `CredentialProvider.Resolve`, set `UseCredentials: true` on those servers, and pass the provider with `mcpclient.WithCredentials`. It needs no OAuth routes.
 
@@ -118,7 +118,7 @@ Nothing is kept while an authorization is in progress. `/connect` seals the atte
 - An attempt expires after ten minutes. The state never carries a client secret; the callback takes it from the definition, or from the registered client.
 - A replayed callback brings back a code the authorization server has already exchanged, which it refuses.
 
-Tokens are stored by namespace and `OAuthCredentialKey(config)`, which binds the definition's owner, server name, and OAuth client. Changing a definition's client ID or token URL requires the user to reconnect, and an attempt started before such a change is refused; other edits keep the grant. Pass the key to `CredentialStore.Delete`, or call the provider's `Disconnect`, to forget an account.
+Tokens are stored by namespace and `OAuthCredentialKey(config)`, which binds the definition's owner, server name, and OAuth client. Changing a definition's client ID or token URL requires the user to reconnect, and an attempt started before such a change is refused; other edits keep the grant. Pass the principal and the key to `CredentialStore.Delete`, or call the provider's `Disconnect`, to forget an account.
 
 The file credential store keeps plaintext tokens in private files: protect its directory. One shared provider coordinates refreshes and callback writes in a process. Multi-process deployments need a credential store that implements `CredentialUpdater`, so concurrent refreshes of one grant rotate its refresh token once.
 

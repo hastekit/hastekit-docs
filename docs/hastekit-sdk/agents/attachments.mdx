@@ -59,13 +59,15 @@ attachmentMiddleware := middleware.NewAttachmentMiddleware(middleware.Attachment
 
 Set `AgentConfig.Middlewares` to include this value. Images resolve to bytes by default (`InlineImages` defaults to true). Files default to plain-text references with metadata; the example explicitly enables `InlineAttachments` so file bytes reach the model. Set `InlineImages` to a pointer to false to send image references as text too.
 
+Files are stored under a namespace and conversation. When a file is passed as a reference, the model is told to read it with shell commands only if the reference carries a sandbox `mount_path`; without one it is told the file cannot be read in this run. Mount the store's session directory in the sandbox, or enable inlining, when the agent needs file contents.
+
 The middleware externalizes supported inline tool/model media before persistence. Installing a store alone does not enable model resolution. Register it outside middleware that adds media to results; if using [tool output limits](/hastekit-sdk/agents/tools/tool-output), put the limiter first so it measures externalized results.
 
 Use `attachments.FileID(ref)` in an image/file input's `FileID`, and `attachments.RefFromFileID` to decode a reference. Generated images use the existing `image_generation_call.result` field. A direct LLM call without this middleware does not resolve SDK-owned references.
 
 ## Enable browser uploads
 
-Pass `agui.WithAttachmentStore(store)` to `web.Handler` or `agui.NewHandler`. Use the same store in the agent middleware. The attachment endpoints use the handler's resolved namespace, and the embedded UI enables its file picker when support is advertised.
+Pass `agui.WithAttachmentStore(store)` to `web.Handler` or `agui.NewHandler`. Use the same store in the agent middleware. The attachment endpoints use the namespace of the handler's resolved principal, and the embedded UI enables its file picker when support is advertised.
 
 Images become image inputs; other files become native file inputs with their stored filename and MIME type. The middleware does not extract document text, convert file formats, or transcribe audio. The selected provider decides whether it supports the supplied type.
 

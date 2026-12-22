@@ -34,15 +34,40 @@ For endpoints without the UI, use `agui.NewHandler(agents.StaticRegistry(registr
 | GET | `/agents/{agent}/threads` | List stored threads |
 | GET | `/agents/{agent}/threads/{thread}/messages` | Read a page of history |
 | GET | `/agents/{agent}/threads/{thread}/stream` | Replay and follow a thread stream |
+| GET | `/agents/{agent}/threads/{thread}/tasks/{task}/stream` | Replay and follow one background task's progress |
 | GET | `/agents/{agent}/runs` | Run lifecycle event feed |
 
-## Resolve a namespace
+## Resolve who a request acts for
 
-All namespace-scoped operations use one namespace resolved from the request. Configure `agui.WithNamespaceResolver` on the protocol or embedded handler. The resolver should read identity already established by your authentication layer; it must be safe for concurrent requests.
+One handler serves every user. Configure `agui.WithPrincipalResolver` on the protocol or embedded handler to name who each request acts for:
 
-A nil resolver, or a blank result, selects `default`. A resolver error returns HTTP 403. There is no `WithNamespace` option and no additional cross-namespace authorization callback. A request cannot opt into another namespace by choosing a thread or stream ID.
+```go
+handler := web.Handler(agents.StaticRegistry(registry),
+    agui.WithPrincipalResolver(func(r *http.Request) (agents.Principal, error) {
+        user, err := authenticatedUser(r) // your authentication layer
+        if err != nil { return agents.Principal{}, err }
+        return agents.Principal{ID: user.ID, Namespace: user.TenantID}, nil
+    }),
+)
+```
+
+The principal's namespace partitions threads, streams, attachments, connectors, routines, and agent configs, and its ID is recorded as the sender of the user's turns. Runs pass it to tools, stores, and sub-agents. The resolver must be safe for concurrent requests. The SDK does not separate users who share a namespace, so give them separate ones if they must not see each other's threads.
+
+A nil resolver, or a blank namespace, selects `default`. A resolver error returns HTTP 403. `agui.WithSenderID` labels turns whose principal has no ID. A request cannot opt into another namespace by choosing a thread or stream ID.
 
 The embedded UI needs no namespace selector and can use `default`. For a tenant-aware deployment, resolve the tenant server-side from the authenticated request. Namespace partitioning does not itself authenticate users or restrict which registered agent names they may use.
+
+## Pass application data to a run
+
+The AG-UI run body carries application data beside the messages:
+
+| Body field | Becomes |
+|---|---|
+| `forwardedProps` | `Input.ForwardedProps`, for this run |
+| `state` | `Input.AppState`, saved with the thread |
+| `context` | `Input.Context`, shown to the model with the user's message |
+
+All three come from the client, so do not base permissions on them. Use `agui.WithContextResolver` to add, filter, or replace context items on the server. Request headers are not passed to runs; read what you need from them in the principal resolver.
 
 ## Start and stop
 
@@ -59,7 +84,7 @@ A minimal AG-UI run body is:
 
 With SDK history enabled, post the new trailing turn. `WithFullHistory()` is for a client that is the source of truth for history; using it with persisted history duplicates prior turns.
 
-To stop, POST `{"threadId":"thread-42"}` to the stop route. An optional `streamId` must match that thread in the resolved namespace. HTTP 202 means the stop was recorded, not that every external side effect has been reversed. A new message posted to a thread already running is queued and returns HTTP 204; keep reading its existing stream.
+To stop, POST `{"threadId":"thread-42"}` to the stop route. An optional `streamId` must match that thread in the resolved namespace; a mismatch returns HTTP 403. HTTP 202 means the stop was recorded, not that every external side effect has been reversed. A new message posted to a thread already running is queued and returns HTTP 204; keep reading its existing stream.
 
 ## Reconnect without duplicating events
 
@@ -98,10 +123,10 @@ The handler also accepts frontend tool definitions in the run's `tools` array. M
 
 ## Internal threads and background work
 
-Filter thread lists with `group_id`; the default group is `default`. Hidden threads are omitted unless `include_hidden=true`. Sub-agent threads normally belong to the parent's thread-ID group, so include that group when enumerating children. You can still address a known child thread directly under its registered agent.
+Filter thread lists with `group_id`; the default group is `default`. Hidden threads are omitted unless `include_hidden=true`. Sub-agent threads belong to the calling thread's group and carry its ID as `parent_thread_id`. You can address a known child thread directly.
 
-History responses include `context` when context usage is available. `run.backgroundTasks` identifies pending jobs and, for async child agents, `agentName`, `agentThreadId`, and their outstanding `interrupts`. Resume entries for those interruptions must target the child agent and child thread. The background runner keeps the parent task pending until the child completes.
+History responses include `context` when context usage is available. `run.backgroundTasks` lists pending jobs with their `taskId`, `streamId`, and tool; an async sub-agent's entry also has `agentThreadId`, the thread to read for its transcript. Follow any other task through its `/tasks/{task}/stream` route, which answers 204 when there is nothing to follow.
 
-For persisted messages, `metadata.createdAt` supplies the bundle's timestamp (or null for old history), and `metadata.senderId` supplies its sender when known. Preserve this metadata in custom clients.
+For persisted messages, `metadata.createdAt` supplies the bundle's timestamp (or null for old history), `metadata.senderId` its sender when known, and `metadata.provider` and `metadata.model` the model that answered. Preserve this metadata in custom clients.
 
 Enable scheduled work with `agui.WithRoutines(service, scheduler)`; see [Routines](/hastekit-sdk/routines) for lifecycle and management.

@@ -67,7 +67,14 @@ Servers are taken in the store's order: on a tool-name clash, the earlier server
 
 Filters use `mcpclient.ToolFilter{Include: ..., Exclude: ...}`. An empty `Include` selects all tools and `Exclude` wins. Filters, approval lists, and deferral use original tool names, before any prefix.
 
-`Meta` supports nested `{{key}}` string templates resolved from the call's run context immediately before execution, such as `{"thread_id": "{{thread_id}}"}`. Use it for values that change per run rather than headers: metadata does not affect connection or schema cache keys. The server reads it from `req.Params.Meta`.
+Definitions written in code or in a file can use templates:
+
+| Where | Templates |
+|---|---|
+| `Headers`, `Env` | `{{Principal.ID}}`, `{{Principal.Namespace}}`, `{{Principal.Attributes.key}}` |
+| `Meta` | Those, plus `{{Thread.ID}}`, `{{Thread.ConversationID}}`, `{{Context.key}}`, `{{ForwardedProps.key}}`, and `{{AppState.key}}` |
+
+Headers and environment variables belong to a connection that runs share, so they see only the principal; any other template there fails the connection. An attribute the principal lacks becomes an empty string. `Meta` is resolved for each call, at any depth, and a missing value becomes an empty string. Use it for values that change per run, such as `{"thread_id": "{{Thread.ID}}"}`: metadata does not affect connection or schema cache keys. The server reads it from `req.Params.Meta`.
 
 A stdio server starts its process on demand:
 
@@ -134,11 +141,11 @@ Set `CacheTTLSeconds` and `DefaultCacheScope` per server. An explicit server cac
 
 ```go
 type Store interface {
-    ListServerConfigs(ctx context.Context, namespace string, runContext map[string]any) ([]mcpclient.ServerConfig, error)
+    ListServerConfigs(ctx context.Context, who agents.Principal) ([]mcpclient.ServerConfig, error)
 }
 ```
 
-The SDK's stores serve the same servers to every namespace. A host's own store receives the namespace and run context, so it can add servers for one namespace, such as those a user connected. Such a server sets `Namespace` to that namespace and is held to user rules:
+The SDK's stores serve the same servers to every namespace. A host's own store receives the run's principal, so it can add servers for one namespace or user, such as those a user connected. Such a server sets `Namespace` to that namespace and is held to user rules:
 
 - It cannot use templates, stdio commands, environment variables, `UseCredentials`, or `CredentialsProvider`.
 - Its endpoint and OAuth token URL must resolve to public addresses. DNS answers are checked when connecting, and the connection dials the vetted IP directly, bypassing environment proxies. Requests and redirects must stay on the configured origin.

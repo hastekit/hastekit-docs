@@ -19,7 +19,7 @@ defer state.Close()
 service := routines.NewService(definitions, &routines.AgentExecutor{Registry: agents.StaticRegistry(registry)})
 scheduler := routines.NewLocalScheduler(service, state, routines.SchedulerConfig{})
 
-_, err = service.Create(ctx, "tenant-123", routines.Definition{
+_, err = service.Create(ctx, agents.Principal{ID: "user-7", Namespace: "tenant-123"}, routines.Definition{
     Name: "Morning summary",
     Agent: "assistant",
     Instruction: "Summarize today's priorities.",
@@ -37,7 +37,14 @@ Use different files for definitions and execution state. `Run` blocks until shut
 
 A schedule has exactly one of `At` (a future timestamp) or `Cron` (five fields). `Timezone` applies only to cron and defaults to UTC. Creating a routine enables it. Use `Service.SetEnabled` to pause or resume future scheduling.
 
-Each occurrence gets a thread and session of its own, grouped under the routine ID. The executor preserves namespace and records routine/agent attribution in run context. Use `AgentExecutor.ContextResolver` to rebuild trusted application context at execution time. An agent pause is reported as a paused occurrence requiring attention.
+Each occurrence gets a thread and conversation of its own, grouped under the routine ID. Runs act for the principal who created the routine or last updated it; pausing and resuming does not change that. Two optional hooks on `AgentExecutor` run at execution time:
+
+| Hook | Use |
+|---|---|
+| `PrincipalResolver` | Check that the principal may still act, or refresh its attributes; an error fails the occurrence, and the namespace cannot change |
+| `ForwardedPropsResolver` | Load trusted application data for the run |
+
+An agent pause is reported as a paused occurrence requiring attention.
 
 Default scheduler settings are a one-second poll interval, concurrency of four, a ten-minute run timeout, a one-minute retry delay, and three attempts. External actions must tolerate retries; persisted scheduler state does not make arbitrary tool side effects exactly once.
 
@@ -49,8 +56,10 @@ Run only one scheduler per definition store, including when changing backends. T
 
 ## Management UI and tools
 
-Pass `agui.WithRoutines(service, scheduler)` to `web.Handler` to enable routine management and the embedded UI. The scheduler must be running for manual runs. `RunNow` queues an enabled routine without changing its next scheduled occurrence; acceptance does not mean completion.
+Pass `agui.WithRoutines(service, scheduler)` to `web.Handler` to enable routine management and the embedded UI. The scheduler must be running for manual runs. `RunNow` queues an enabled routine without changing its next scheduled occurrence; acceptance does not mean completion. With the Redis scheduler, any replica can queue a run.
 
-The management API lives under `/api/agui/routines` in the embedded UI. It supports create/list/get/update/delete, enable/disable, manual runs, status, and occurrence threads. Use `@hastekit/react`'s `useRoutines` for management and `useRoutineThreads` to follow occurrence conversations.
+`scheduler.StopRun` stops the occurrence that is running. It is recorded as `stopped` and not retried, and later occurrences keep their schedule.
+
+The management API lives under `/api/agui/routines` in the embedded UI. It supports create/list/get/update/delete, pause/resume, manual runs (`POST /routines/{id}/run`), stopping (`POST /routines/{id}/stop`, 409 when nothing runs), status, and occurrence threads. For a standalone API, use `routines.NewHTTPHandler(service, routines.HTTPConfig{Scheduler: scheduler, PrincipalResolver: resolve})`. Responses show a routine's namespace but not its principal. Use `@hastekit/react`'s `useRoutines` for management and `useRoutineThreads` to follow occurrence conversations.
 
 To let an agent manage schedules, construct `routines.Tools(service, scheduler)` and add selected methods such as `CreateRoutineTool`, `ListRoutinesTool`, `PauseRoutineTool`, and `GetRoutineStatusTool` to its tools. Make the selected management capabilities part of your application's permission policy.

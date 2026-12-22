@@ -63,7 +63,7 @@ A whole scalar `${{ expression }}` evaluates JavaScript and preserves the result
 | `context` | The complete `RunContext` |
 | `metadata` | `Input.Metadata` |
 
-For application data stored at `RunContext.context`, use `context.context.<key>`. Expressions operate on copies; they do not mutate run state. JavaScript code nodes use a function body with `return`; if/else conditions are boolean expressions.
+Expressions do not see the run's principal or `ForwardedProps`; put values a graph needs in its input. Expressions operate on copies; they do not mutate run state. JavaScript code nodes use a function body with `return`; if/else conditions are boolean expressions.
 
 ## Limits
 

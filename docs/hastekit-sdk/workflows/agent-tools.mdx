@@ -21,13 +21,13 @@ if err != nil { return err }
 _ = tool
 ```
 
-Add `tool` to `AgentConfig.Tools`. The wrapper validates the JSON input schema and arguments. Tool arguments become `RunContext.input`; application run context becomes `RunContext.context`. Namespace, thread, and session metadata come from the calling agent, not model-provided arguments.
+Add `tool` to `AgentConfig.Tools`. The wrapper validates the JSON input schema and arguments. Tool arguments become `RunContext.input`. The calling run's principal, `ForwardedProps`, and `AppState` pass to the workflow's agent and MCP nodes. Thread and conversation identity come from the calling agent, not model-provided arguments.
 
 ## Interruptions and results
 
-A workflow pause becomes an agent interruption. The wrapper serializes the checkpoint into `ToolCallResponse.StateUpdates`, keyed by the tool and outer call ID. Resume using the agent's normal resolution messages; there is no second workflow-specific tool the model needs to call.
+A workflow pause becomes an agent interruption. The wrapper serializes the checkpoint into `ToolCallResponse.ToolStateUpdates`, keyed by the tool and outer call ID. Resume using the agent's normal resolution messages; there is no second workflow-specific tool the model needs to call.
 
-A completed result contains workflow context excluding the application `context` field. Avoid copying credentials or private context into ordinary node output, which can be returned to the model.
+A completed result contains the workflow's `RunContext`. Avoid copying credentials or private context into ordinary node output, which can be returned to the model.
 
 ## Runtime boundaries
 

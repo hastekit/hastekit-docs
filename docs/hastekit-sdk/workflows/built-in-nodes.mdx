@@ -46,7 +46,7 @@ URL, headers, and body support bindings. The default method is GET, timeout is 3
 
 ## Agent invocation
 
-`AgentNodeConfig{Agent: runner, Message: "${{ input.question }}"}` runs an agent synchronously with the node context. YAML selects it with `agent` and `message`. Child threads are isolated using workflow run/node identity. A child interruption pauses the workflow and saves its continuation identifiers. Trusted application context is forwarded from `RunContext.context`.
+`AgentNodeConfig{Agent: runner, Message: "${{ input.question }}"}` runs an agent synchronously with the node context. YAML selects it with `agent` and `message`. Child threads are isolated using workflow run/node identity. A child interruption pauses the workflow and saves its continuation identifiers. The run's `Principal`, `ForwardedProps`, and `AppState` are forwarded.
 
 ## Branches
 

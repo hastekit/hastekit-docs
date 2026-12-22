@@ -33,9 +33,9 @@ var Add = hastekit.NewTool(func(ctx context.Context, in AddInput) (AddOutput, er
     hastekit.WithReadOnly(true), hastekit.WithDestructive(false))
 ```
 
-Register it as `Tools: []hastekit.Tool{tools.Add}`. Give production tools explicit, stable names and descriptions. Validate semantic constraints inside the function; a model-visible schema is not an authorization check.
+Register it as `Tools: []hastekit.Tool{tools.Add}`. Without `WithName`, the name comes from the Go function: other characters become underscores, and names are cut to 64 characters. Closures get meaningless names. Give production tools explicit, stable names and descriptions. Validate semantic constraints inside the function; a model-visible schema is not an authorization check.
 
-A tool should pass `ctx` to database, HTTP, and other blocking calls. Tools can run concurrently, so shared clients and mutable state must be safe for concurrent use. Retried durable steps can repeat external side effects; use an idempotency key at the external system when needed.
+A tool should pass `ctx` to database, HTTP, and other blocking calls. When one model response asks for several calls, consecutive calls to tools declared read-only run in parallel, as do async sub-agents; every other call runs alone, in order. Separate runs also overlap, so shared clients and mutable state must be safe for concurrent use. Retried durable steps can repeat external side effects; use an idempotency key at the external system when needed.
 
 ## Implement the interface directly
 
@@ -50,7 +50,12 @@ type Tool interface {
 
 These names belong to `pkg/agents`. Embed `*agents.BaseTool` to supply `GetToolDescriptor`, and implement `Execute`. `BaseTool.ToolUnion` contains the model-visible function schema; `RequiresApproval` and `Deferred` control execution and discovery.
 
-`ToolCall` includes arguments, call IDs, namespace, thread and session IDs, application run context, and saved tool state. Return state changes through `ToolCallResponse.StateUpdates`; do not mutate `ToolCall.State`. Durable workers receive a serialized copy of the input.
+`ToolCall` carries the arguments and call IDs, the `Principal`, the thread, group, and conversation IDs, `ForwardedProps`, the turn's `Context`, and copies of `AppState` and `RunState`. Durable workers receive a serialized copy, so mutating it changes nothing. Return changes on the `ToolCallResponse` instead:
+
+| Field | Changes |
+|---|---|
+| `AppStateUpdates map[string]any` | Your application state, visible to prompts, tools, and AG-UI clients; a nil value removes the key |
+| `ToolStateUpdates map[string]string` | The tool's own records, read back with `call.ToolState(key)`; an empty value removes the key |
 
 For a text result, use `agents.ToolCallResult(call, text)`. It copies the matching call IDs into the result.
 
@@ -58,14 +63,14 @@ For a text result, use `agents.ToolCallResult(call, text)`. It copies the matchi
 
 | Helper option | Meaning |
 |---|---|
-| `WithReadOnly(true)` | Declares that the tool does not modify state |
+| `WithReadOnly(true)` | Declares that the tool does not modify state, and lets its calls run in parallel |
 | `WithDestructive(false)` | Declares that it does not destroy state |
 | `WithIdempotent(true)` | Declares repeat calls with the same input are safe |
 | `WithOpenWorld(false)` | Declares interaction is limited to a closed domain |
 | `WithNeedsApproval(true)` | Requires human approval before execution |
 | `WithDeferred(true)` | Defers full schema disclosure until discovery |
 
-Annotations are behavioral hints. Approval is a separate execution control. Read hints from `tool.GetToolDescriptor().Annotations`; the `Is*` methods are nil-safe. Unset destructive/open-world hints use conservative true defaults, while read-only/idempotent default to false.
+Annotations are behavioral hints, except that read-only also decides what may run in parallel. Approval is a separate execution control. Read hints from `tool.GetToolDescriptor().Annotations`; the `Is*` methods are nil-safe. Unset destructive/open-world hints use conservative true defaults, while read-only/idempotent default to false.
 
 See [middleware](/hastekit-sdk/agents/hooks) for using the descriptor in a permission policy and [human input](/hastekit-sdk/agents/tools/human-in-the-loop) for approval.
 

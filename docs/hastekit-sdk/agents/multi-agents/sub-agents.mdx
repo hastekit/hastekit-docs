@@ -1,75 +1,92 @@
 ---
 title: "Sub-agents"
-description: "Let an agent delegate to a named catalog, wait for an answer, or continue while a child works."
+description: "Give an agent other agents as tools: wait for an answer, continue while they work, or spawn a copy of itself."
 ---
 
-Set `AgentConfig.SubAgents` to give an agent the `call_sub_agent` tool. A `SubAgentClient` controls which agents are available and how messages reach them. The built-in registry client lives in `pkg/agents/subagents`.
+A sub-agent is an agent offered to another agent as a tool. The model sends it a message; the sub-agent works on a thread of its own, and its answer comes back to the caller. The caller keeps the conversation with the user. For a specialist that should take the conversation over, use a [handoff](/hastekit-sdk/agents/multi-agents/handoff) instead.
 
-## Create a catalog
+## Offer an agent as a tool
 
-With `model` configured, import `pkg/agents/subagents` and `pkg/agents/prompts`:
+With `model` configured, import `pkg/agents/tools`:
 
 ```go
-registry := hastekit.NewRegistry()
 researcher, err := hastekit.NewAgent(&hastekit.AgentConfig{
     Name: "researcher",
-    Description: "Investigates a question and returns a concise report.",
     LLM: model,
     Instruction: hastekit.NewPrompt("Investigate the assigned question and state your evidence."),
 })
 if err != nil { return err }
-if err := registry.Register(researcher); err != nil { return err }
 
 lead, err := hastekit.NewAgent(&hastekit.AgentConfig{
     Name: "lead",
     LLM: model,
-    SubAgents: subagents.NewClient(registry, subagents.WithAgents("researcher")),
-    Instruction: hastekit.NewPrompt("Delegate research when useful, then answer the user.",
-        prompts.WithResolver(prompts.DefaultResolvers()...)),
+    Instruction: hastekit.NewPrompt("Delegate research when useful, then answer the user."),
+    Tools: []hastekit.Tool{
+        tools.NewAgentTool(
+            "research",
+            "Ask the research agent to investigate a question. Say everything it needs to know.",
+            researcher,
+            tools.SubAgentContextModeIsolated,
+        ),
+    },
 })
 if err != nil { return err }
-if err := registry.Register(lead); err != nil { return err }
 ```
 
-Add appropriate research tools to the child for your application. The registry is read when the catalog is listed, so later registrations are visible. With an empty catalog, the run is not offered `call_sub_agent`.
+The tool's name and description are all the caller's model learns about the sub-agent, so say there what it is for. Give each sub-agent the tools and credentials its job needs, and add one tool per agent the caller may reach.
 
-## Choose availability
+## Wait, or continue meanwhile
 
-| Option | Behavior |
+The constructor decides whether the caller waits; the model does not choose. Both take the same arguments.
+
+| | `NewAgentTool` | `NewAsyncAgentTool` |
+|---|---|---|
+| The call returns | The sub-agent's answer | At once, with the sub-agent's thread ID |
+| The answer arrives | As the tool's result | As a message of its own, in the run still going or in a new one |
+| Sub-agent stops for approval or input | The caller pauses with it; resume the caller as [usual](/hastekit-sdk/agents/tools/human-in-the-loop) | It cannot wait for a person: it reports the pause as its answer |
+| Several calls in one response | One after another | In parallel |
+| Stopping the caller | Stops the sub-agent too | Leaves the task working |
+
+Use the async form for long or parallel work, and keep tools that need approval out of agents called that way. An async tool is a [background tool](/hastekit-sdk/agents/tools/background-tools), so clients can list and follow its tasks.
+
+With either form, a message to a sub-agent that is still working on an async task joins that task at its next step, and the task's answer covers it.
+
+## Choose thread behavior
+
+| Context mode | Behavior |
 |---|---|
-| `WithAgents(names...)` | Restrict registry agents to the named entries |
-| `WithoutAgents(names...)` | Exclude named registry entries |
-| `WithSelf()` | Add the caller itself as a delegation target |
-| `WithFilter(filter)` | Apply a policy using caller, namespace, run context, and agent metadata |
+| `SubAgentContextModeIsolated` | Each calling thread keeps one conversation with the sub-agent, so it remembers earlier calls |
+| `SubAgentContextModeNone` | Each call starts afresh; results include a thread ID that the model can pass back as `thread_id` to continue |
 
-The caller is excluded from ordinary registry entries; `WithSelf` adds it separately. Name include/exclude options filter registry entries. Use `WithFilter` when policy should also restrict the self entry. All filters must accept an entry for it to be available.
+## Let an agent spawn itself
 
-A self call runs the calling agent's configuration in a separate thread. It does not receive the parent's conversation. The default prompt resolvers include `ResolveSubAgents`, which lists names and descriptions.
+`AgentConfig.SelfSpawn` gives an agent a tool, `spawn_self`, that hands a self-contained task to a fresh copy with the same instructions and tools:
 
-## Call and follow up
-
-The model sends arguments such as:
-
-```json
-{"agent":"researcher","mode":"async","message":"Summarize the tradeoffs described in the attached report."}
+```go
+lead, err := hastekit.NewAgent(&hastekit.AgentConfig{
+    Name: "lead",
+    LLM: model,
+    Instruction: hastekit.NewPrompt("Split large tasks into independent parts."),
+    SelfSpawn: &agents.SelfSpawnOptions{Async: true},
+})
 ```
 
-- `sync` waits and returns the child's answer as the tool result.
-- `async` returns an acknowledgement immediately; the task later delivers its answer to the parent's thread.
-- `thread_id` continues a previously returned child thread; omit it for a new thread.
+`ToolName`, `Description`, and `ContextMode` override the defaults. The copy starts without the conversation. Set `Async` when the parts should run in parallel. Only top-level runs are offered the tool, so copies cannot spawn copies. Pass `tools.TopLevelOnly` to an agent tool to limit it the same way.
 
-A follow-up to a busy child is queued for that run. Tool responses include the thread ID. Application code can observe the thread through AG-UI using the child's registered agent name.
+## What a sub-agent receives
 
-Child threads inherit the caller's namespace and session, carry `ParentThreadID`, and are `Hidden`. Their default group is the calling thread ID. Ordinary thread listings omit them; `include_hidden=true` includes them within the requested group. History stays separate while attachments can share session scope.
+| From the caller | Shared? |
+|---|---|
+| Principal, `ForwardedProps`, `AppState`, and turn `Context` | Yes, as copies |
+| Attachments | Yes, through the shared conversation ID |
+| Sandbox | Only a copy of the caller itself, and depending on the [provider](/hastekit-sdk/agents/tools/sandbox-tool#state-and-commands) |
+| Messages | No: the message must say everything the sub-agent needs |
+| Run state, such as activated tools and paused calls | No |
 
-## Human input from an async child
-
-An async child that pauses for approval or input keeps its task pending. The parent thread's history response exposes `run.backgroundTasks` with `agentName`, `agentThreadId`, and pending `interrupts`. Answer those interrupts by posting resume entries to the **child agent and child thread**. After the child finishes, its answer is delivered to the parent.
-
-A `call_sub_agent` call in sync mode reports a child pause as unfinished work; it does not forward that interruption through the parent. Use the synchronous [agent tool](/hastekit-sdk/agents/tools/agent-as-a-tool) if the parent must pause and relay the child's decision.
+The sub-agent's thread is hidden, parented to the calling thread, and in the same group. Thread listings leave it out unless `include_hidden=true`. A separate thread is a history boundary, not a permission boundary: the sub-agent acts for the same principal with its own tools.
 
 ## Runtime behavior
 
-Local background tasks live in the process. Temporal and Restate run their waits separately from the parent run. A task's fixed message ID lets a retried wait recognize a persisted child turn. External tool effects still need idempotency, and all workers need access to the same history and broker.
+In process, async tasks end with the process. Temporal and Restate run them separately from the calling run, so they outlive it. Construct every participating agent with the runtime before starting workers, and give all workers the same history and broker. Delegation adds model calls, so bound it with deadlines and `MaxLoops`.
 
-Custom `agents.SubAgentClient` implementations provide `ListSubAgents`, `RunSubAgent`, and `SteerSubAgent`. Both execution methods must enforce the same allowed catalog as listing and support concurrent use.
+[Agents from config](/hastekit-sdk/agents/agents-from-config) name sub-agents in `sub_agents`. For an agent that runs in another service, see [remote agents](/hastekit-sdk/agents/multi-agents/remote-agents).

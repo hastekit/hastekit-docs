@@ -75,6 +75,7 @@
                   "hastekit-sdk/responses/text-generation",
                   "hastekit-sdk/responses/tool-calling",
                   "hastekit-sdk/responses/reasoning",
+                  "hastekit-sdk/responses/decisions",
                   "hastekit-sdk/responses/image-generation",
                   "hastekit-sdk/responses/web-search-tool",
                   "hastekit-sdk/responses/code-execution-tool",
@@ -103,7 +104,7 @@
                 "pages": [
                   "hastekit-sdk/agents/multi-agents/overview",
                   "hastekit-sdk/agents/multi-agents/sub-agents",
-                  "hastekit-sdk/agents/tools/agent-as-a-tool",
+                  "hastekit-sdk/agents/multi-agents/remote-agents",
                   "hastekit-sdk/agents/multi-agents/handoff"
                 ]
               },
@@ -428,6 +429,10 @@
       {
         "source": "/hastekit-sdk/agents/skill-library",
         "destination": "/hastekit-sdk/agents/skills"
+      },
+      {
+        "source": "/hastekit-sdk/agents/tools/agent-as-a-tool",
+        "destination": "/hastekit-sdk/agents/multi-agents/sub-agents"
       }
     ]
 }

@@ -22,7 +22,7 @@ config.Middlewares = []agents.Middleware{
 
 The limiter belongs before attachment middleware. Results return through the middleware chain in reverse order, so inline media is externalized before its size is measured.
 
-The defaults are 32 KiB for the result and 2 KiB for the excerpt. The excerpt is shortened further if needed to fit metadata; no summarizing model call is made. With a store, the full result is saved and the model receives a bounded preview and retrieval guidance. The call needs a namespace and session for storage.
+The defaults are 32 KiB for the result and 2 KiB for the excerpt. The excerpt is shortened further if needed to fit metadata; no summarizing model call is made. With a store, the full result is saved and the model receives a bounded preview and retrieval guidance. The result is stored under the call's namespace and conversation.
 
 Without a store, oversized content is discarded after extracting a preview. The replacement explains that it was not saved and suggests pagination or filtering. Upload or metadata failures abort the call instead of persisting an oversized payload. Tool failures pass through unchanged.
 

@@ -19,7 +19,7 @@ Do not equate persisted conversation history with durable execution of arbitrary
 
 ## Persist the right state
 
-Use shared database persistence for agents spread across processes. Implement native transcript pagination to avoid loading entire histories for every UI page. Save tool state and run metadata, not only text.
+Use shared database persistence for agents spread across processes. Implement native transcript pagination to avoid loading entire histories for every UI page. Save run metadata, which holds application state and tool state, not only text.
 
 Memory brokers cannot deliver events or stops across processes. Use a shared broker for distributed callers and workers, and configure retention to cover expected reconnection windows. Expired stream replay is distinct from persisted conversation history.
 
@@ -29,7 +29,7 @@ Use shared attachment storage wherever workers need to resolve media. The indepe
 
 ## Establish identity at the boundary
 
-Authenticate before invoking agents or resolving namespaces. Derive namespace and privileged run context from trusted identity. Restrict registered-agent access separately if not every user may invoke every agent.
+Authenticate before invoking agents, and give each handler a principal resolver that reads the authenticated identity. Treat `forwardedProps`, `state`, and `context` from a browser as user input. Users who share a namespace share its data, so give them separate namespaces if they must not. The principal is saved and traced: never put a secret in its attributes. Restrict registered-agent access separately if not every user may invoke every agent.
 
 Treat tool arguments, retrieved pages, model output, uploaded files, and approval requests as data requiring application validation. Enforce permissions at tool execution, not only in prompts or behavioral annotations. Keep credentials out of model-visible output and minimize their presence in serialized state.
 

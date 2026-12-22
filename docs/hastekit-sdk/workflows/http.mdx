@@ -40,11 +40,11 @@ Copy the returned run ID and interruption call ID into the resume request:
 
 The handler validates decisions before mutating paused state. Concurrent or completed resumes return 409. Unknown or foreign-namespace runs return 404. Runtime failures return 500. Disconnecting a start/resume request cancels that execution; this differs from the detached AG-UI agent stream.
 
-## Namespace and application context
+## Identity and application data
 
-`HTTPConfig.NamespaceResolver` selects the authorized namespace; nil or empty selects `default`, and a resolver error returns 403. `RunContextResolver` supplies trusted context for MCP credentials and nested agents. Authenticate before these resolvers run.
+`HTTPConfig.PrincipalResolver` names who a run acts for, and the namespace it belongs to; nil or an empty namespace selects `default`, and a resolver error returns 403. `ForwardedPropsResolver` supplies trusted data for nested agents' prompts and tools. Authenticate before these resolvers run.
 
-Clients provide business input and decisions, not checkpoint statuses, continuation state, or namespace metadata.
+Clients provide business input and decisions, not checkpoint statuses, continuation state, principals, or forwarded props.
 
 ## Storage and limits
 

@@ -20,10 +20,20 @@ Start with [AG-UI and embedded chat](/hastekit-sdk/agents/serving-agents/serving
 
 The server owns conversation history and execution. Send only the new turn when using that history. A dropped browser connection ends observation; use the stop endpoint to request cancellation. Reconnect using the last SSE event ID while replay is retained, and use persisted history for older turns.
 
-Resolve namespaces from trusted identity at the HTTP boundary. Client-selected thread IDs identify conversations within that namespace; they do not establish authorization. See [production deployment](/hastekit-sdk/production) for shared storage and lifecycle management.
+Resolve the principal from trusted identity at the HTTP boundary. Client-selected thread IDs identify conversations within that namespace; they do not establish authorization. See [production deployment](/hastekit-sdk/production) for shared storage and lifecycle management.
 
 ## Agent-to-agent HTTP
 
 The AG-UI handler also mounts an A2A directory at `/a2a/`, discovery cards at `/a2a/{agent}/.well-known/agent-card.json`, and A2A JSON-RPC/SSE at `/a2a/{agent}`. With the embedded UI, prepend `/api/agui`. Configure `agui.WithA2ABaseURL` when a reverse proxy changes the public base URL.
 
-For agents within one application, use [sub-agents or handoffs](/hastekit-sdk/agents/multi-agents/overview) instead of adding an HTTP boundary.
+| Behavior | Detail |
+|---|---|
+| Identity | Requests act for the principal from `agui.WithPrincipalResolver`; request headers are not passed to runs |
+| Metadata | A request's metadata reaches prompts and tools as `ForwardedProps.A2A.metadata` |
+| Conversations | Reuse a `contextId` to continue; tasks of one context take turns within a process |
+| Steering | A message that names a running task's `taskId` joins that task |
+| Approvals | `agui.WithA2AAuthorizer` connects your approval flow; without it, a run that needs approval fails |
+| Storage | Tasks are held in memory unless `agui.WithA2AHandlerOptions` supplies a store |
+
+
+For agents within one application, use [sub-agents or handoffs](/hastekit-sdk/agents/multi-agents/overview) instead of adding an HTTP boundary. To call an A2A agent from yours, see [remote agents](/hastekit-sdk/agents/multi-agents/remote-agents).

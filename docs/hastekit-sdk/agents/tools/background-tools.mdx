@@ -9,20 +9,29 @@ A background tool returns an acknowledgement immediately while its work continue
 
 `hastekit.NewBackgroundTool` accepts `func(context.Context, In, hastekit.ProgressReporter) (Out, error)` and the same naming/description options as a function tool. The runtime runs that work separately and encodes its result for the conversation.
 
-For an external job with separate start and wait operations, implement `agents.BackgroundTool`: `Execute` starts it, and `AwaitTask` waits for completion. Put the external task identity and continuation data in the serialized task payload; do not depend on a closure created during the initial call.
+For an external job with separate start and wait operations, implement `agents.BackgroundTool`: `Execute` starts it and returns a `TaskID`, and `AwaitTask` waits for completion. Put the external task identity and continuation data in the serialized `TaskPayload`; do not depend on a closure created during the initial call. `AwaitTask` returns a `BackgroundResult`, whose `Output` you can build with `agents.BackgroundText(text)`. Set its `ToolStateUpdates` to record how the task ended for the tool's later calls.
+
+Async [sub-agents](/hastekit-sdk/agents/multi-agents/sub-agents) and [remote agents](/hastekit-sdk/agents/multi-agents/remote-agents) are background tools too.
 
 ## Lifetime and state
 
-Local agents use an in-process supervisor, so background work does not survive process loss. Temporal and Restate provide their own background runners. A custom durable runtime without a runner must not silently accept work it cannot complete.
+Local agents run background work in the process, so it does not survive process loss. Before a short-lived program exits, call `agent.WaitForBackgroundTasks()`. Temporal and Restate provide their own background runners. A custom durable runtime without a runner must not silently accept work it cannot complete.
 
-Report progress through the supplied reporter, and pass the context to blocking work. Completion and progress have their own broker stream and thread identity. Keep the original namespace and session boundaries when delivering results.
+`BackgroundTaskRef` gives `AwaitTask` what the call had: the principal, thread and conversation IDs, `ForwardedProps`, `AppState`, turn `Context`, skill and MCP selections, and client tool definitions. The run a completion wakes acts for the same principal with the same data.
 
 Make the external job submission and completion handling idempotent if the durable execution can retry. Stopping a wait or short-circuiting it in middleware does not necessarily cancel a job already submitted to another service.
 
-## Tasks waiting for human input
+A background task cannot pause for a person. Ask for approval before starting the work, with `RequiresApproval` on the tool, or finish with a result that says what is needed so the agent can ask.
 
-`BackgroundResult.Waiting` means the task is still pending. Nothing is delivered to the model, and the runner calls `AwaitTask` again with a delay starting at one second and capped at thirty seconds. Local, Temporal, and Restate runners support this state.
+## Follow a task
 
-Async agent tools set `ToolCallResponse.TaskAgent` to identify the child agent and thread. When that child pauses, AG-UI exposes its interrupts in the parent's background task entry. Answer on the child's thread; the task completes after that conversation finishes. See [sub-agents](/hastekit-sdk/agents/multi-agents/sub-agents).
+Report progress through the supplied reporter, and pass the context to blocking work. Each task publishes progress on a stream of its own, separate from the thread's.
 
-`BackgroundTaskRef` preserves the originating namespace, session, run context, skills, MCP selection, and client tool definitions for a continuation. Progress uses the task's own stream; completion is delivered to the parent thread as new input rather than a second result for the already-answered tool call.
+| Surface | What it shows |
+|---|---|
+| SDK chunks | `background_task.started` and `background_task.completed` on the thread's stream |
+| AG-UI events | `hastekit.background_task_started` and `hastekit.background_task_completed` custom events |
+| AG-UI history | `run.backgroundTasks`, the tasks the conversation still waits for |
+| `GET /agents/{agent}/threads/{thread}/tasks/{task}/stream` | One task's progress so far, then live until it ends |
+
+In React, `useBackgroundTask` follows either kind of task; see [React and CopilotKit](/hastekit-sdk/agents/serving-agents/react#background-activity). Completion is delivered to the thread as new input rather than a second result for the already-answered tool call.

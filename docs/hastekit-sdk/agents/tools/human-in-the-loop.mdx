@@ -22,11 +22,12 @@ import (
     "context"
     "fmt"
     hastekit "github.com/hastekit/agent-sdk-go"
+    "github.com/hastekit/agent-sdk-go/pkg/agents"
     "github.com/hastekit/agent-sdk-go/pkg/agents/history"
     "github.com/hastekit/agent-sdk-go/pkg/gateway/llm/responses"
 )
 
-func Resume(ctx context.Context, agent *hastekit.Agent, namespace, threadID string, paused *hastekit.Result) (*hastekit.Result, error) {
+func Resume(ctx context.Context, agent *hastekit.Agent, who agents.Principal, threadID string, paused *hastekit.Result) (*hastekit.Result, error) {
     if paused == nil || len(paused.Interrupts) == 0 { return nil, fmt.Errorf("no pending interrupts") }
     resolutions := make([]responses.InterruptResolution, 0, len(paused.Interrupts))
     for _, interrupt := range paused.Interrupts {
@@ -36,7 +37,7 @@ func Resume(ctx context.Context, agent *hastekit.Agent, namespace, threadID stri
         })
     }
     return agent.Run(ctx, &hastekit.Input{
-        Namespace: namespace,
+        Principal: who,
         ThreadID: threadID,
         PreviousRunID: paused.RunID,
         Message: history.Message{Messages: []responses.InputMessageUnion{{
@@ -52,7 +53,7 @@ Use `InterruptActionReject` for rejection. For forms, include the submitted valu
 
 ## Custom interruptions
 
-A custom tool can return an interruption and serialized `StateUpdates` describing how to continue. On re-entry, inspect `ToolCall.ShouldResume`, `State`, and `ResumeMessages`. Do not repeat the already-completed side effect when processing a resolution.
+A custom tool can return an interruption and serialized `ToolStateUpdates` describing how to continue. On re-entry, inspect `ToolCall.ShouldResume` and `ResumeMessages`, and read the saved state with `call.ToolState(key)`. Do not repeat the already-completed side effect when processing a resolution.
 
 Agent-as-tool, MCP elicitation, and workflow-as-tool integrations use this continuation mechanism. `workflow.Pause` belongs to workflow nodes; it is not the return protocol for a general agent tool.
 

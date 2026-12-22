@@ -62,7 +62,7 @@ Every skill is on unless the run disables it with `agents.SkillSelection`:
 
 ```go
 result, err := agent.Run(ctx, &hastekit.Input{
-    Namespace: "tenant-123",
+    Principal: agents.Principal{Namespace: "tenant-123"},
     ThreadID: "release-42",
     Skills: agents.SkillSelection{Disable: []string{"writing-style"}},
     Message: hastekit.UserTurn("Review this release."),
@@ -81,7 +81,7 @@ The agent lists skills once when entering its loop; the enabled names stay fixed
 
 `read_skill` takes the exact skill `name` and an optional `file`. An omitted file returns the instructions without frontmatter; `file: "SKILL.md"` returns the original document. Any other file of an enabled skill is read as stored, by its path.
 
-Use `agent.ListSkills(ctx, namespace, runContext, selection)` to build a picker: each entry carries the skill, its `AlwaysOn` flag, and whether the selection leaves it `Enabled`.
+Use `agent.ListSkills(ctx, principal, selection)` to build a picker: each entry carries the skill, its `AlwaysOn` flag, and whether the selection leaves it `Enabled`.
 
 ## Skills in a sandbox
 
@@ -100,17 +100,17 @@ A host that keeps skills per namespace, takes uploads, or stores skills anywhere
 
 ```go
 type Store interface {
-    ListSkills(ctx context.Context, namespace string, runContext map[string]any) ([]agents.Skill, error)
-    ReadSkill(ctx context.Context, namespace string, runContext map[string]any, name, file string) (string, error)
+    ListSkills(ctx context.Context, who agents.Principal) ([]agents.Skill, error)
+    ReadSkill(ctx context.Context, who agents.Principal, name, file string) (string, error)
 }
 ```
 
-- `ListSkills` returns the namespace's catalog with unique names. Set `AlwaysOn` on skills runs may not turn off, and `FileLocation` where the agent's sandbox has a skill.
+- `ListSkills` returns the principal's catalog with unique names. Set `AlwaysOn` on skills runs may not turn off, and `FileLocation` where the agent's sandbox has a skill.
 - `ReadSkill` reads one file of a listed skill. An empty `file` means the instructions: `skills.Instructions` strips the frontmatter, and `skills.ParseMetadata` reads a `SKILL.md`'s name and description. Return `skills.ErrNotFound` and `skills.ErrFileNotFound` for missing skills and files.
 
 Pass the store to `skills.NewClient`. The SDK has no skill upload API, and the embedded UI never uploads, edits, or deletes skills: the host serves its own routes for users to manage theirs.
 
-`Input.Namespace` is passed explicitly to listing and reading. A run-context key named `Namespace` has no special meaning. Stores must support concurrent calls.
+`Input.Principal` is passed to listing and reading. Scope storage by `who.Namespace`; a `ForwardedProps` key named `Namespace` has no special meaning. Stores must support concurrent calls.
 
 ## Durable runtimes
 

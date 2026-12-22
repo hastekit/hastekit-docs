@@ -1,6 +1,6 @@
 ---
 title: "Migration notes"
-description: "Update older examples for skill stores, store-based MCP, agent registries, sub-agents, sandbox providers, and thread metadata."
+description: "Update older code for principals, run data, sub-agent tools, skill and MCP stores, agent registries, and sandbox providers."
 ---
 
 These notes describe the APIs in the current SDK checkout. Pin the Go module and frontend package versions used by your application. Persisted history and durable execution histories may need separate compatibility handling.
@@ -25,7 +25,48 @@ These notes describe the APIs in the current SDK checkout. Pin the Go module and
 | `Model` / `Instructions` on `AgentConfig` | `LLM` / `Instruction: hastekit.NewPrompt(...)` |
 | Assuming `NewAgent` cannot fail | Handle `(*Agent, error)` or use `MustNewAgent` for static configuration |
 | Separate start/stream methods | `Run` for a result; `Execute` for a handle |
+| `AgentInput.Namespace` | `AgentInput.Principal: agents.Principal{Namespace: ...}` |
+| `AgentInput.RunContext` | `ForwardedProps`, `AppState`, or `Context`; see [below](#principals-and-run-data) |
+| `AgentInput.SessionID`, `ToolCall.SessionID` | `ConversationID` |
+| `{{key}}` in prompts and MCP definitions | `{{ForwardedProps.key}}`, `{{AppState.key}}`, `{{Context.key}}`, `{{Principal.ID}}` |
+| `ToolCall.State`, `ToolCallResponse.StateUpdates` | `call.ToolState(key)`, `ToolStateUpdates` |
+| `WithNamespaceResolver` on `agui`, `mcpclient`, and `agentconfig` handlers | `WithPrincipalResolver` |
+| `NamespaceResolver` in `routines.HTTPConfig` and `workflow.HTTPConfig` | `PrincipalResolver` |
+| `RunContextResolver` in `workflow.HTTPConfig`, `routines.AgentExecutor.ContextResolver` | `ForwardedPropsResolver` |
+| `AgentConfig.SubAgents`, `Description`, and `pkg/agents/subagents` | One `tools.NewAgentTool` or `tools.NewAsyncAgentTool` per agent; `AgentConfig.SelfSpawn` for the agent itself |
+| `prompts.ResolveSubAgents` | Removed; tool descriptions tell the model about sub-agents |
+| `mcpclient.Credential.Principal` | `Credential.Identity` |
+| `gateway.WithProviderConfigKey` | `ConfigStore.GetProviderConfig` receives the principal |
 | Before/after hooks | `AgentConfig.Middlewares` with `agents.NoopMiddleware` and `Wrap...` methods |
+
+## Principals and run data
+
+`AgentInput.Principal` says who a run acts for: an `ID`, a `Namespace`, and string `Attributes`. It replaces the bare namespace everywhere. HTTP handlers take one principal resolver, and stores, registries, credential providers, and persistence adapters receive the principal where they took a namespace and run context. The principal is saved and traced, so keep secrets out of it.
+
+`RunContext` mixed several kinds of data. Move each value to the field that fits:
+
+| Value | Field |
+|---|---|
+| Who the user is, their tenant, or facts your resolver verified | `Principal` |
+| Data for this run only, such as a locale or feature flag | `ForwardedProps` |
+| State the conversation keeps, which tools may change | `AppState`, changed through `AppStateUpdates` |
+| What the user is looking at, for the model to read | `Context` |
+
+Run context is no longer saved with a run, so a resumed run gets only what you send again. AG-UI maps `forwardedProps`, `state`, and `context` from the request body to these fields, and no longer passes request headers to runs. Read headers in the principal resolver instead.
+
+| Interface | Current signature |
+|---|---|
+| `agents.Registry` | `Agent(ctx, principal, name)`, `AgentNames(ctx, principal)` |
+| `skills.Store` | `ListSkills(ctx, principal)`, `ReadSkill(ctx, principal, name, file)` |
+| `mcpclient.Store` | `ListServerConfigs(ctx, principal)` |
+| `mcpclient.CredentialProvider` | `Resolve(ctx, principal, server)` |
+| `agents.MCPClient` | `ListTools(ctx, principal, selections...)` |
+| `history.ConversationPersistenceAdapter` | `LoadMessages`, `SaveMessages`, and `SaveSummary` take the principal after `ctx` |
+| `history.HistorySummarizer` | `ShouldSummarize(ctx, ids, messages, tokens)`, `Summarize(ctx, principal, ids, messages, tokens)` |
+| `gateway.ConfigStore` | `GetProviderConfig(ctx, principal, provider, key)` |
+| `routines.Service` | `Create`, `Update`, `List`, `Get`, `SetEnabled`, and `Delete` take the principal after `ctx` |
+
+A custom `StreamBroker` must also implement `DrainOrFinish`, `JoinRun`, `WaitToolResult`, and `StartHeartbeat`.
 
 ## Skill stores and selection
 
@@ -33,7 +74,7 @@ A store lists and reads skills; `skills.NewClient(store)` (`hastekit.NewSkillCli
 
 The bundle stores, S3 store, listing caches, upload routes, and embedded skill library were removed. A host that keeps skills per namespace or takes uploads implements `skills.Store` over its own storage and serves its own routes. `GET /agents/{agent}/skills` lists an agent's skills as `skills` (always on) and `optional`.
 
-`agents.SkillSelection` has only `Disable`; HTTP clients send `forwardedProps.skills: {"disable":[...]}`. Store methods take namespace explicitly: `ListSkills(ctx, namespace, runContext)` and `ReadSkill(ctx, namespace, runContext, name, file)`. A run-context key named `Namespace` is not a storage scope. `agents.SkillClient` now lists skills and hands out the run's skill tools (`GetSkillTools`, `GetSkillHint`); it no longer reads them itself. See [Skills](/hastekit-sdk/agents/skills).
+`agents.SkillSelection` has only `Disable`; HTTP clients send `forwardedProps.skills: {"disable":[...]}`. Store methods take the run's principal; scope storage by its namespace. `agents.SkillClient` now lists skills and hands out the run's skill tools (`GetSkillTools`, `GetSkillHint`); it no longer reads them itself. See [Skills](/hastekit-sdk/agents/skills).
 
 ## MCP stores and credentials
 
@@ -43,38 +84,40 @@ The connector handler (`mcpclient.NewHandler(client, ...)`, `agui.WithMCPClient`
 
 OAuth uses one authorization-code flow with PKCE for every server, discovering and registering a client where the server supports it. Set `OAuthCredentialProviderConfig.AuthorizationKey` (32 or more random bytes, the same in every process) so a callback can reach any replica; without it, callbacks must reach the process that started them. See [MCP connectors and OAuth](/hastekit-sdk/agents/tools/mcp-management).
 
-Custom MCP clients implement `ListTools(ctx, namespace, runContext, ...selection)` and `CallTool(ctx, descriptor, call)`. Update workflow `Dependencies.MCPServers` to `map[string]agents.MCPClient`.
+Custom MCP clients implement `ListTools(ctx, principal, selections...)` and `CallTool(ctx, descriptor, call)`. Update workflow `Dependencies.MCPServers` to `map[string]agents.MCPClient`.
 
 ## Agent registries
 
-HTTP handlers and routines take an `agents.Registry`, which finds agents per namespace: `Agent(ctx, namespace, name)` and `AgentNames(ctx, namespace)`. Wrap a `hastekit.NewRegistry()` with `agents.StaticRegistry` for `web.Handler`, `agui.NewHandler`, and `routines.AgentExecutor`, or pass an [`agentconfig.Registry`](/hastekit-sdk/agents/agents-from-config) to serve agents namespaces create at run time.
+HTTP handlers and routines take an `agents.Registry`, which finds the agents a principal can run. Wrap a `hastekit.NewRegistry()` with `agents.StaticRegistry` for `web.Handler`, `agui.NewHandler`, and `routines.AgentExecutor`, or pass an [`agentconfig.Registry`](/hastekit-sdk/agents/agents-from-config) to serve agents namespaces create at run time.
 
 ## Cache contracts
 
 MCP `SchemaCache` defines `Get(ctx, key) ([]byte, bool, error)`, `Set(ctx, key, value, ttl) error`, and `Delete(ctx, key) error`. Concrete memory and Redis implementations live in `pkg/cache`. There is no cache-wide `Clear` contract. Configure MCP cache TTL and scope on server definitions.
 
-## Delegation and paused background tasks
+## Sub-agents and background tasks
 
-`AgentConfig.Description` describes a delegation target. `SubAgents` supplies a catalog through `subagents.NewClient`, and the model calls `call_sub_agent` in sync or async mode. Existing fixed-target integrations can use `tools.NewAgentTool` or `tools.NewAsyncAgentTool`.
+The sub-agent catalog and its `call_sub_agent` tool were removed. Give the agent one tool per sub-agent; the constructor, not the model, decides whether a call waits. See [sub-agents](/hastekit-sdk/agents/multi-agents/sub-agents).
 
-Async children that need approval stay pending. Clients read the child's `agentName`, `agentThreadId`, and interrupts from the parent's `run.backgroundTasks` and resume the child thread. `BackgroundResult.Waiting` keeps the task open rather than delivering a final result. A sync `call_sub_agent` does not relay approval through its parent; synchronous `NewAgentTool` does.
+- A sub-agent's thread joins the calling thread's group instead of a group named after the thread. Sub-agents from config no longer use the `sub-agent` group.
+- An async sub-agent cannot wait for approval. One that pauses reports so as its answer, and `run.backgroundTasks` no longer carries a child's interrupts.
+- `BackgroundResult.Waiting` and `ToolCallResponse.TaskAgent` were removed.
 
 ## Persistence and identifiers
 
-Custom `ConversationPersistenceAdapter.SaveMessages` now accepts `parentThreadID string` and `hidden bool` after `groupID`. Preserve group, parent, and hidden attributes through continuations, forks, and incremental saves. Same-run saves append message increments and update non-nil metadata, including metadata-only writes.
+Custom `ConversationPersistenceAdapter.SaveMessages` accepts `parentThreadID string` and `hidden bool` after `groupID`. Preserve group, parent, and hidden attributes through continuations, forks, and incremental saves. Same-run saves append message increments and update non-nil metadata, including metadata-only writes.
 
 `history.Message.CreatedAt` stores bundle time. Older rows can omit it. AG-UI includes `metadata.createdAt` and sender attribution when hydrating history. Thread listings hide internal threads by default; use `include_hidden=true` and the appropriate group when listing children.
 
-Keep namespace, thread, session, run, and stream identities distinct. Session sharing permits attachment access without sharing a child's transcript. A stream is an observation channel and may be reused across turns; it is not a workflow execution identity.
+Keep namespace, thread, conversation, run, and stream identities distinct. Sharing a conversation ID permits attachment access without sharing a child's transcript. A stream is an observation channel and may be reused across turns; it is not a workflow execution identity.
 
 ## Sandbox state and attachments
 
-Sandbox acquisition uses the provider reference persisted in run state. Pass a profile name to the tools, preserve their state updates, and supply `workdir` explicitly; shell `cd` affects one invocation. Concurrent runs sharing a sandbox session are unsupported.
+Sandbox acquisition uses the provider reference persisted in run state. Pass a profile name to the tools, preserve their state updates, and supply `workdir` explicitly; shell `cd` affects one invocation. Concurrent runs sharing a conversation's sandbox are unsupported.
 
 Owned attachments use `file_id: "attachment://..."`. With attachment middleware, images inline by default, while files are references unless `InlineAttachments` is true. Use `ToolResponseMiddleware` before attachment middleware to bound and optionally store large tool output.
 
 ## Durable deployments
 
-Skill, MCP, history, and background-task payloads have changed. Deploy compatible workers for existing Temporal/Restate histories, or drain/version old executions before changing activity signatures and workflow behavior. Conversation data migrations and runtime replay compatibility are separate concerns.
+Skill, MCP, history, and background-task payloads have changed, and activities now take the principal first. Temporal workers gained activities for finishing a run and for forced summaries. Drain running agent workflows before you upgrade workers across this change. In general, deploy compatible workers for existing Temporal/Restate histories, or drain/version old executions before changing activity signatures and workflow behavior. Conversation data migrations and runtime replay compatibility are separate concerns.
 
 Construct agents with `WithRuntime(runtime)` before calling `Serve`; constructors do not launch workers. The runtime exposes its broker, while stores and other caller-owned resources remain yours to close after execution stops.

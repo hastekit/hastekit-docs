@@ -33,16 +33,38 @@ summarizer := summariser.NewLLMHistorySummarizer(&summariser.LLMHistorySummarize
     Instruction: hastekit.NewPrompt("Summarize decisions, constraints, and unresolved tasks accurately."),
     TokenThreshold: 24000,
     KeepRecentCount: 5,
+    KeepRecentTokens: 8000,
 })
 manager := history.NewConversationManager(persistence, history.WithSummarizer(summarizer))
 ```
 
-`TokenThreshold` is a context-occupancy trigger, not a lifetime token budget. The manager combines the latest provider usage with estimates for messages added since that call. `KeepRecentCount` preserves recent runs unchanged; despite historical comments referring to messages, grouping is by run. Its default is five.
+`TokenThreshold` is a context-occupancy trigger, not a lifetime token budget. The manager combines the latest provider usage with estimates for messages added since that call. `KeepRecentCount` is how many recent runs to keep unchanged, five by default. `KeepRecentTokens` caps that recent part, 15,000 by default and never more than half the threshold, so one long run is compacted while it is still working.
+
+Each summary updates the one before it. The model reads it as a user message in a `<conversation_summary>` block and is told to treat its content as information, not instructions.
+
+`LLM` is called for the run's principal. Set `ModelName` to `"Provider/model"` to summarize with another model of the same client. Summary calls do not pass through the agent's model middleware; put policies that must cover them in [provider middleware](/hastekit-sdk/multiple-keys). A summary that such middleware declines is skipped.
 
 Leave room below the selected model's context limit for instructions, tools, new input, and the next response. Tool results can enlarge context between model calls. Summarization itself costs a model call and can fail.
 
+## Recover from a full context
+
+When a provider refuses a request because it exceeds the model's context, the agent compacts with an LLM summarizer and tries again, keeping less of the recent history each time. If the request still does not fit, the run ends with the provider's error. This works even when the threshold is set too high, but costs a refused request.
+
+Clients see each compaction as a summarization event whose `reason` is `auto` or `overflow`.
+
 ## Custom strategies and filters
 
-Implement `history.HistorySummarizer` for another strategy. Its `SummaryResult` identifies the retained messages and summarization boundary. A `history.MessageFilter` can alter the messages selected for model input.
+Implement `history.HistorySummarizer` for another strategy:
+
+```go
+type HistorySummarizer interface {
+    ShouldSummarize(ctx context.Context, msgIDToRunID map[string]string,
+        messages []history.Message, contextTokens int) (bool, error)
+    Summarize(ctx context.Context, who principal.Principal, msgIDToRunID map[string]string,
+        messages []history.Message, contextTokens int) (*history.SummaryResult, error)
+}
+```
+
+`ShouldSummarize` runs in the agent loop, so it must be deterministic and do no I/O. Add `SummarizeForced` (`history.ForcedSummarizer`) to take part in overflow recovery. The `SummaryResult` identifies the retained messages and summarization boundary. A `history.MessageFilter` can alter the messages selected for model input.
 
 Keep related tool calls and outputs together, preserve unresolved interruptions, and test continuation after a summary boundary. Use the transcript APIs for display rather than reconstructing chat history from the shortened model context.
