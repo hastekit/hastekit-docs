@@ -47,7 +47,7 @@ Add `sandboxTools` to `AgentConfig.Tools`. The second argument is a configured *
 
 The bash tool executes `bash -c` with the supplied `code`. Use its `workdir` argument for a working directory; `cd` affects only that invocation. Nonzero exit codes are command results, not transport errors.
 
-A sandbox belongs to a namespace, conversation, and profile. With Docker, Kubernetes, and Daytona, a sub-agent whose sandbox tools use the same profile and environment works in its caller's sandbox; different settings fail with `sandbox.ErrConflict`. With E2B, a sub-agent gets a sandbox of its own. Concurrent runs of one conversation against its sandbox are unsupported. A corrupt reference, scope mismatch, or missing saved resource fails rather than silently provisioning a replacement. Changing creation settings does not reconfigure an existing environment.
+A sandbox belongs to a namespace, conversation, and profile. A sub-agent whose sandbox tools use the same profile and environment works in its caller's sandbox. With different settings, E2B gives it a sandbox of its own, and the other providers fail with `sandbox.ErrConflict`. Concurrent runs of one conversation against its sandbox are unsupported. A corrupt reference, scope mismatch, or missing saved resource fails rather than silently provisioning a replacement. Changing creation settings does not reconfigure an existing environment.
 
 ## Lifecycle
 
