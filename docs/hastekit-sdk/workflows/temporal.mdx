@@ -50,6 +50,6 @@ For a single long-lived execution, a host Temporal workflow can call `executor.E
 
 Normal Temporal errors do not deliver partial output through `WorkflowRun.Get`. A host workflow calling `executor.Execute` directly can inspect its returned partial `Input` and decide how to expose it. Activity history remains available for diagnostics.
 
-Keep existing histories compatible when deploying graph changes; use workflow versioning or a new workflow type for incompatible changes. This executor is separate from `workflow.WithRuntime` because it requires Temporal's workflow context.
+This executor is separate from `workflow.WithRuntime` because it requires Temporal's workflow context.
 
 The [runnable example](https://github.com/hastekit/agent-sdk-go/tree/master/examples/workflow/temporal) starts a worker and demonstrates pause/resume. Start a development server with `temporal server start-dev`, then run `go run ./examples/workflow/temporal` from the SDK repository.

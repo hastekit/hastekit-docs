@@ -30,5 +30,3 @@ A `StreamID` names an observation channel; it is distinct from a workflow execut
 ## Retry boundaries
 
 An activity or step can repeat if it failed or its completion was not recorded. Use stable external job IDs and idempotent writes for side effects. A provider retry policy does not cover arbitrary tool operations. See [retries and timeouts](/hastekit-sdk/agents/retries).
-
-Version incompatible workflow/activity changes and keep old implementations available for in-flight work. Let running workflows finish before you deploy a different SDK version.

@@ -35,7 +35,7 @@ The runtime constructor returns an error and does not start workers in the backg
 
 ## Temporal workers
 
-The high-level runtime polls `AgentWorkflowTaskQueue`. `Serve` registers workflow/activity implementations for the configured agents on that queue. Keep worker deployments consistent with the histories they may replay. Changing workflow behavior needs a compatible deployment/versioning strategy.
+The high-level runtime polls `AgentWorkflowTaskQueue`. `Serve` registers workflow/activity implementations for the configured agents on that queue.
 
 A model call activity may run for up to an hour. A request too large for the model's context is not retried by Temporal: the workflow compacts the conversation and calls the model again.
 

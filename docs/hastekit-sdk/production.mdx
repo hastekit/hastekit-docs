@@ -44,7 +44,3 @@ For HTTP, enforce body limits and disable stream buffering where needed. Avoid s
 Create shared clients, history, stores, brokers, and telemetry once. Register agent/workflow definitions before starting workers. Supervise server and worker failures instead of discarding background goroutine errors.
 
 On shutdown, stop accepting new work, stop/drain workers and requests according to your policy, then close caller-owned resources and flush telemetry. Do not close shared history or attachment stores while a detached run can still use them.
-
-## Upgrade deliberately
-
-Pin module versions and retain representative persisted state in compatibility tests. Graph or tool changes can invalidate checkpoints; Temporal workflow changes can invalidate replay. Version incompatible definitions and keep the old implementation available until its in-flight work is resolved.
