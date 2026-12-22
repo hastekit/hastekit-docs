@@ -3,8 +3,6 @@ title: "Agent middleware"
 description: "Wrap model calls, tools, prompt retrieval, and history operations."
 ---
 
-Agent middleware is the current extension API. It replaces the older `BeforeToolCall`, `AfterToolCall`, and model hook APIs.
-
 Embed `agents.NoopMiddleware`, override the operations you need, and register the value in `AgentConfig.Middlewares`. Middleware wraps the operation: call `next` to continue, return your own response to short-circuit it, or return an error to fail it.
 
 ## Wrap a tool call

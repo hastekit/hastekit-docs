@@ -127,6 +127,6 @@ Filter thread lists with `group_id`; the default group is `default`. Hidden thre
 
 History responses include `context` when context usage is available. `run.backgroundTasks` lists pending jobs with their `taskId`, `streamId`, and tool; an async sub-agent's entry also has `agentThreadId`, the thread to read for its transcript. Follow any other task through its `/tasks/{task}/stream` route, which answers 204 when there is nothing to follow.
 
-For persisted messages, `metadata.createdAt` supplies the bundle's timestamp (or null for old history), `metadata.senderId` its sender when known, and `metadata.provider` and `metadata.model` the model that answered. Preserve this metadata in custom clients.
+For persisted messages, `metadata.createdAt` supplies the bundle's timestamp (or null when it has none), `metadata.senderId` its sender when known, and `metadata.provider` and `metadata.model` the model that answered. Preserve this metadata in custom clients.
 
 Enable scheduled work with `agui.WithRoutines(service, scheduler)`; see [Routines](/hastekit-sdk/routines) for lifecycle and management.

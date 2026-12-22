@@ -37,8 +37,6 @@ The runtime constructor returns an error and does not start workers in the backg
 
 The high-level runtime polls `AgentWorkflowTaskQueue`. `Serve` registers workflow/activity implementations for the configured agents on that queue. Keep worker deployments consistent with the histories they may replay. Changing workflow behavior needs a compatible deployment/versioning strategy.
 
-The release that introduced principals added activities and changed the arguments of existing ones. Drain running agent workflows before deploying it; see the [migration notes](/hastekit-sdk/migration#durable-deployments).
-
 A model call activity may run for up to an hour. A request too large for the model's context is not retried by Temporal: the workflow compacts the conversation and calls the model again.
 
 `Close` stops the worker and closes the Temporal client owned by this runtime. Caller-supplied history and broker resources remain caller-owned.

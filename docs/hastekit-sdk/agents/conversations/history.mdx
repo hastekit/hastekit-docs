@@ -90,6 +90,6 @@ Assign attributes on creation and preserve them on incremental saves, continuati
 
 ## Message timestamps
 
-Each `history.Message` bundle carries `CreatedAt`. Built-in timestamp middleware records model and tool completion time inside their execution boundary. Other bundles receive the run clock's time when accepted. Old stored bundles can have a zero timestamp.
+Each `history.Message` bundle carries `CreatedAt`. Built-in timestamp middleware records model and tool completion time inside their execution boundary. Other bundles receive the run clock's time when accepted. A bundle stored without a time has a zero timestamp.
 
-Hydrated AG-UI user, assistant, and tool messages expose `metadata.createdAt` as RFC 3339 or null for older untimed messages. `metadata.senderId` carries the bundle sender when known. The embedded chat displays message and tool-result times; these are distinct from the run's timestamps.
+Hydrated AG-UI user, assistant, and tool messages expose `metadata.createdAt` as RFC 3339 or null for messages without a time. `metadata.senderId` carries the bundle sender when known. The embedded chat displays message and tool-result times; these are distinct from the run's timestamps.

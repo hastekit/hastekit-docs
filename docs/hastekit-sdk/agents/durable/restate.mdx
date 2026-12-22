@@ -47,10 +47,6 @@ Call the same `agent.Run` or `agent.Execute` APIs as local agents. A caller-only
 
 Both callers and workers must connect to the same broker for event delivery and stop signaling. Omitting the broker is an error; there is no implicit memory broker for a configured durable runtime.
 
-## Upgrades
-
-Let running invocations finish before deploying an SDK version that changes step payloads, as the one that introduced principals does. See the [migration notes](/hastekit-sdk/migration#durable-deployments).
-
 ## Cancellation and retries
 
 Use `Run` with a request context for caller-bound execution, or a streaming handle and `Stop` for a detached run. Stop flags travel through the shared broker to active operations. Middleware runs inside the durable activity/step and can repeat with it.

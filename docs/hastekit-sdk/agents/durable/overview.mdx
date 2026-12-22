@@ -31,4 +31,4 @@ A `StreamID` names an observation channel; it is distinct from a workflow execut
 
 An activity or step can repeat if it failed or its completion was not recorded. Use stable external job IDs and idempotent writes for side effects. A provider retry policy does not cover arbitrary tool operations. See [retries and timeouts](/hastekit-sdk/agents/retries).
 
-Version incompatible workflow/activity changes and keep old implementations available for in-flight work. SDK upgrades can change activity arguments too: let running workflows finish on the old version before you deploy the new one. Changes to persisted message formats and activity arguments require a migration strategy; see [migration notes](/hastekit-sdk/migration).
+Version incompatible workflow/activity changes and keep old implementations available for in-flight work. Let running workflows finish before you deploy a different SDK version.

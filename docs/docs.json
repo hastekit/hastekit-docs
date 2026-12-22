@@ -151,8 +151,7 @@
                 "pages": [
                   "hastekit-sdk/testing",
                   "hastekit-sdk/tracing",
-                  "hastekit-sdk/production",
-                  "hastekit-sdk/migration"
+                  "hastekit-sdk/production"
                 ]
               }
             ]
@@ -433,6 +432,10 @@
       {
         "source": "/hastekit-sdk/agents/tools/agent-as-a-tool",
         "destination": "/hastekit-sdk/agents/multi-agents/sub-agents"
+      },
+      {
+        "source": "/hastekit-sdk/migration",
+        "destination": "/hastekit-sdk/introduction"
       }
     ]
 }
